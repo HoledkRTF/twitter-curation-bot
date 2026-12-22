@@ -4,10 +4,14 @@ import json
 import subprocess
 import time
 
-GH_TOKEN = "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"
-RENDER_TOKEN = "rnd_ZhomIk8rTIpYUm92THQ37g5yQTkU"
+GH_TOKEN = os.getenv("GH_TOKEN", "")
+RENDER_TOKEN = os.getenv("RENDER_TOKEN", "")
 
-BOT_DIR = r"C:\Users\clint\.gemini\antigravity\scratch\goon-tools\twitter-curation-bot"
+if not GH_TOKEN or not RENDER_TOKEN:
+    print("Set GH_TOKEN and RENDER_TOKEN in your environment first.")
+    exit(1)
+
+BOT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_NAME = "twitter-curation-bot"
 
 # 1. Create GitHub Repo
@@ -37,7 +41,7 @@ os.chdir(BOT_DIR)
 # Remove old git if exists
 subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", ".git"])
 subprocess.run(["git", "init"])
-subprocess.run(["git", "add", "bot.py", "requirements.txt", "config.json"])
+subprocess.run(["git", "add", "bot.py", "requirements.txt", ".gitignore", "Dockerfile"])
 subprocess.run(["git", "config", "user.email", "bot@example.com"])
 subprocess.run(["git", "config", "user.name", "Bot"])
 subprocess.run(["git", "commit", "-m", "Initial commit"])

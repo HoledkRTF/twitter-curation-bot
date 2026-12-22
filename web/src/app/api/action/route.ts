@@ -3,7 +3,7 @@ import { getStoreClient } from '@/lib/apify';
 import { MediaItem, BotStats } from '@/lib/types';
 import { invalidateQueueCache } from '@/lib/cache';
 
-async function dispatchTelegramMedia(botToken: string, channelId: string, item: MediaItem) {
+async function dispatchTelegramMedia(botToken: string, channelId: string, item: MediaItem): Promise<boolean> {
   const escapedText = (item.text || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -11,14 +11,15 @@ async function dispatchTelegramMedia(botToken: string, channelId: string, item: 
     .slice(0, 800);
   const caption = `${escapedText}\n\n<a href="${item.tweet_url}">@${item.screen_name || 'author'}</a>`;
 
+  let res: Response;
   if (item.type === 'album' && item.urls && item.urls.length > 1) {
-    const media = item.urls.map((photoUrl, idx) => ({
+    const media = item.urls.slice(0, 10).map((photoUrl, idx) => ({
       type: 'photo',
       media: photoUrl,
       ...(idx === 0 ? { caption, parse_mode: 'HTML' } : {}),
     }));
 
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMediaGroup`, {
+    res = await fetch(`https://api.telegram.org/bot${botToken}/sendMediaGroup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: channelId, media }),
@@ -28,7 +29,7 @@ async function dispatchTelegramMedia(botToken: string, channelId: string, item: 
     const method = item.type === 'photo' ? 'sendPhoto' : 'sendVideo';
     const mediaParam = item.type === 'photo' ? 'photo' : 'video';
 
-    await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+    res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -40,7 +41,16 @@ async function dispatchTelegramMedia(botToken: string, channelId: string, item: 
       signal: AbortSignal.timeout(15000),
     });
   }
+
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    console.error(`Telegram ${item.type} dispatch failed (${res.status}): ${detail.slice(0, 300)}`);
+    return false;
+  }
+  return true;
 }
+
+export const maxDuration = 30;
 
 export async function POST(req: NextRequest) {
   try {
@@ -93,6 +103,8 @@ export async function POST(req: NextRequest) {
 
     const item = queue[itemIndex];
 
+    let telegramDispatched: boolean | null = null;
+
     if (action === 'like') {
       stats.loved = (stats.loved || 0) + 1;
 
@@ -100,10 +112,13 @@ export async function POST(req: NextRequest) {
       const channelId = process.env.TELEGRAM_CHANNEL_ID;
 
       if (botToken && channelId) {
-        // Asynchronous non-blocking dispatch to avoid stalling the user response
-        dispatchTelegramMedia(botToken, channelId, item).catch(err => {
-          console.error('Async Telegram dispatch error:', err);
-        });
+        // Await dispatch: serverless functions stop un-awaited work after the response.
+        try {
+          telegramDispatched = await dispatchTelegramMedia(botToken, channelId, item);
+        } catch (err) {
+          console.error('Telegram dispatch error:', err);
+          telegramDispatched = false;
+        }
       }
     } else if (action === 'skip') {
       stats.skipped = (stats.skipped || 0) + 1;
@@ -117,7 +132,7 @@ export async function POST(req: NextRequest) {
       store.setRecord({ key: 'bot_stats', value: stats as any }),
     ]);
 
-    return NextResponse.json({ success: true, remainingCount: queue.length });
+    return NextResponse.json({ success: true, remainingCount: queue.length, telegramDispatched });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

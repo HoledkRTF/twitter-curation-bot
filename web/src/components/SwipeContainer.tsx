@@ -48,6 +48,7 @@ export function SwipeContainer({
   // Tap handling refs
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const singleTapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const ignoreClickRef = useRef(false);
 
   const slideRef = useRef<MediaSlideHandle>(null);
 
@@ -206,6 +207,12 @@ export function SwipeContainer({
     const dy = dragOffset.y;
     const elapsed = Date.now() - touchStartTime.current;
 
+    // Browsers fire a synthetic click after touchend; do not handle the tap twice.
+    ignoreClickRef.current = true;
+    setTimeout(() => {
+      ignoreClickRef.current = false;
+    }, 400);
+
     setDragOffset({ x: 0, y: 0 });
     touchStartX.current = null;
     touchStartY.current = null;
@@ -251,7 +258,11 @@ export function SwipeContainer({
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
       onClick={e => {
-        // Desktop click routing
+        // Desktop click routing (skip synthetic click that follows a touch)
+        if (ignoreClickRef.current) {
+          ignoreClickRef.current = false;
+          return;
+        }
         handleTap(e.clientX, e.clientY);
       }}
     >
@@ -270,7 +281,6 @@ export function SwipeContainer({
           isActive={true}
           isMuted={isMuted}
           isPlaying={isPlaying}
-          onTogglePlay={() => setIsPlaying(p => !p)}
           onAutoplayMutedFallback={() => setIsMuted(true)}
         />
 

@@ -1,5 +1,12 @@
 __pycache__/
 *.pyc
+config.json
+accounts.db
+*.db
+*.session
+*.session-*
+*.tw_session
+session.*
 huggingface_token.txt
 zeabur_token.txt
 secrets.json

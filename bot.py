@@ -3,10 +3,11 @@ import os
 import html
 import asyncio
 import re
+import hashlib
 import httpx
 import tempfile
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
-from telegram.ext import Application, ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
+from telegram.ext import Application, ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, TypeHandler, filters, ContextTypes, ApplicationHandlerStop
 from apify_client import ApifyClient
 import concurrent.futures
 
@@ -32,6 +33,8 @@ if os.path.exists('config.json'):
 
 PORT = int(os.environ.get('PORT', 8000))
 PUBLIC_URL = os.environ.get('PUBLIC_URL') or os.environ.get('KOYEB_PUBLIC_URL') or os.environ.get('RENDER_EXTERNAL_URL', '')
+# Optional: comma-separated Telegram user IDs allowed to use the bot. Empty = allow everyone.
+ALLOWED_USER_IDS = {int(x) for x in re.split(r'[,\s]+', os.environ.get('ALLOWED_USER_IDS', '')) if x.strip().isdigit()}
 
 apify_client = ApifyClient(config['apify_api_token'])
 
@@ -580,7 +583,7 @@ async def set_proxy(new_proxy: str):
 
 # Dead gofile / temp helpers pruned for ponytail simplicity
 
-VERSION = "v1.23.0"
+VERSION = "v1.23.1"
 
 async def send_next_tweet(chat_id, context: ContextTypes.DEFAULT_TYPE):
     global tweet_queue, history, unreviewed_count, bot_stats
@@ -1313,7 +1316,7 @@ async def cleanup_reviewed_message(query, action):
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global unreviewed_count, custom_list_url, active_list, bot_stats, last_skipped, tweet_queue, history, media_filter, custom_cookies, include_retweets, list1_url, list2_url, review_dict
     query = update.callback_query
-    action = query.data
+    action = query.data or ""
     chat_id = update.effective_chat.id if update.effective_chat else query.message.chat_id
     
     # 1. Answer callback toast once (Finding 9)
@@ -1532,6 +1535,18 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         print(f"Error in button_handler: {e}")
         import traceback
         traceback.print_exc()
+async def auth_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not ALLOWED_USER_IDS or update.channel_post or update.edited_channel_post:
+        return
+    user = update.effective_user
+    if user and user.id in ALLOWED_USER_IDS:
+        return
+    if update.callback_query:
+        await update.callback_query.answer("Not authorized.", show_alert=True)
+    elif update.message:
+        await update.message.reply_text("Not authorized.")
+    raise ApplicationHandlerStop
+
 async def channel_post_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     channel_id = str(update.channel_post.chat.id)
     config['telegram_channel_id'] = channel_id
@@ -1586,6 +1601,7 @@ def main():
         
     app = ApplicationBuilder().token(config['telegram_bot_token']).read_timeout(60.0).write_timeout(60.0).connect_timeout(60.0).pool_timeout(60.0).post_init(post_init).post_shutdown(post_shutdown).build()
     
+    app.add_handler(TypeHandler(Update, auth_gate), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("lists", lists_command))
     app.add_handler(CommandHandler("list1", list1_command))
@@ -1617,14 +1633,17 @@ def main():
     app.add_handler(MessageHandler(filters.ChatType.CHANNEL, channel_post_handler))
     
     if PUBLIC_URL:
-        webhook_url = f"{PUBLIC_URL.rstrip('/')}/{config['telegram_bot_token']}"
+        webhook_secret = os.environ.get('TELEGRAM_WEBHOOK_SECRET') or hashlib.sha256(config['telegram_bot_token'].encode()).hexdigest()
+        webhook_url = f"{PUBLIC_URL.rstrip('/')}/webhook"
         print(f"Starting webhook on port {PORT}...")
         print(f"Webhook URL: {webhook_url}")
         app.run_webhook(
             listen="0.0.0.0",
             port=PORT,
-            url_path=config['telegram_bot_token'],
+            url_path="webhook",
             webhook_url=webhook_url,
+            secret_token=webhook_secret,
+            drop_pending_updates=False,
         )
     else:
         print("PUBLIC_URL not configured. Running in polling mode...")

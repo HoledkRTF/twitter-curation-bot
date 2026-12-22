@@ -19,12 +19,18 @@ echo "=== Installing dependencies ==="
 pip install python-telegram-bot==21.11.1 apify-client httpx
 
 echo "=== Writing environment config ==="
-cat > .env << 'ENVEOF'
-TELEGRAM_BOT_TOKEN=8790529388:AAGGbCA_zGHcpXeCqvl9jisSk17UpqwBfzU
-TELEGRAM_CHANNEL_ID=-1003942778636
-TWITTER_LIST_URL=https://x.com/i/lists/2078086710118715619
-APIFY_API_TOKEN=apify_api_zkccbeiDQQ0gKBLfLgaP62xYQq6tAI09zTLg
+: "${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN before running this script}"
+: "${TELEGRAM_CHANNEL_ID:?Set TELEGRAM_CHANNEL_ID before running this script}"
+: "${APIFY_API_TOKEN:?Set APIFY_API_TOKEN before running this script}"
+cat > .env << ENVEOF
+TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+TELEGRAM_CHANNEL_ID=${TELEGRAM_CHANNEL_ID}
+TWITTER_LIST_URL=${TWITTER_LIST_URL:-https://x.com/i/lists/2078086710118715619}
+APIFY_API_TOKEN=${APIFY_API_TOKEN}
+TWITTER_AUTH_TOKEN=${TWITTER_AUTH_TOKEN:-}
+TWITTER_CT0=${TWITTER_CT0:-}
 ENVEOF
+chmod 600 .env
 
 echo "=== Creating systemd service ==="
 sudo tee /etc/systemd/system/twitter-bot.service > /dev/null << 'EOF'

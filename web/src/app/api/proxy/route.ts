@@ -10,7 +10,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const parsed = new URL(url);
-    if (!parsed.hostname.endsWith('twimg.com')) {
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:' || !(host === 'twimg.com' || host.endsWith('.twimg.com'))) {
       return new NextResponse('Invalid target host', { status: 403 });
     }
   } catch {
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
       headers['Range'] = range;
     }
 
-    const upstream = await fetch(url, { headers });
+    const upstream = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
 
     const responseHeaders = new Headers();
     const headersToCopy = ['content-type', 'content-length', 'content-range', 'accept-ranges'];

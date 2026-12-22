@@ -2,7 +2,9 @@ import os
 from apify_client import ApifyClient
 import time
 
-TOKEN = "apify_api_zkccbeiDQQ0gKBLfLgaP62xYQq6tAI09zTLg"
+TOKEN = os.getenv("APIFY_API_TOKEN", "")
+if not TOKEN:
+    raise SystemExit("Set APIFY_API_TOKEN in your environment first.")
 client = ApifyClient(TOKEN)
 
 print("Starting test run with microworlds/twitter-scraper...")

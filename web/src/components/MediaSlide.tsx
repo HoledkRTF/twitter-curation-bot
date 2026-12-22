@@ -37,7 +37,6 @@ interface MediaSlideProps {
   isActive: boolean;
   isMuted: boolean;
   isPlaying: boolean;
-  onTogglePlay: () => void;
   onAutoplayMutedFallback?: () => void;
 }
 
@@ -47,7 +46,6 @@ export const MediaSlide = forwardRef<MediaSlideHandle, MediaSlideProps>(function
     isActive,
     isMuted,
     isPlaying,
-    onTogglePlay,
     onAutoplayMutedFallback,
   },
   ref
@@ -196,10 +194,7 @@ export const MediaSlide = forwardRef<MediaSlideHandle, MediaSlideProps>(function
   const resolutionStr = item.width && item.height ? `${Math.min(item.width, item.height)}p` : null;
 
   return (
-    <div
-      onClick={onTogglePlay}
-      className="relative w-full h-[100dvh] flex items-center justify-center bg-black overflow-hidden select-none cursor-pointer"
-    >
+    <div className="relative w-full h-[100dvh] flex items-center justify-center bg-black overflow-hidden select-none cursor-pointer">
       {item.type === 'video' ? (
         <video
           ref={videoRef}

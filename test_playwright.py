@@ -1,9 +1,10 @@
 import asyncio
 import json
+import os
 from playwright.async_api import async_playwright
 
-auth_token = "627b310f25b01fef273fe12963c2c73a805d6ce0"
-ct0 = "33d2d6a03a4d25786d15841355e8d12e26a64a30938c0634682d6f2fa7a36ca12be7106f05ccb58abf26df5d7e49a85570e2aaf2ae9dca30a0001186241294a3d5b7a88cfff2482cf2bbbdb28023f667"
+auth_token = os.getenv("TWITTER_AUTH_TOKEN", "")
+ct0 = os.getenv("TWITTER_CT0", "")
 list_url = "https://x.com/i/lists/2078086710118715619"
 
 async def main():
