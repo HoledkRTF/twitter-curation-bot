@@ -29,7 +29,15 @@ export async function GET(req: NextRequest) {
       headers['Range'] = range;
     }
 
-    const upstream = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+    // Time out only until the headers arrive; the video body may stream for much longer.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    let upstream: Response;
+    try {
+      upstream = await fetch(url, { headers, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
 
     const responseHeaders = new Headers();
     const headersToCopy = ['content-type', 'content-length', 'content-range', 'accept-ranges'];

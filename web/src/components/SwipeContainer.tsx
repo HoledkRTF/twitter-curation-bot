@@ -188,6 +188,12 @@ export function SwipeContainer({
 
   // Touch handlers with real-time drag feedback
   const onTouchStart = (e: React.TouchEvent) => {
+    // Touches that start on a control (button or link) belong to that control.
+    if ((e.target as HTMLElement).closest('button, a')) {
+      touchStartX.current = null;
+      touchStartY.current = null;
+      return;
+    }
     touchStartX.current = e.touches[0].clientX;
     touchStartY.current = e.touches[0].clientY;
     touchStartTime.current = Date.now();
@@ -203,6 +209,9 @@ export function SwipeContainer({
 
   const onTouchEnd = (e: React.TouchEvent) => {
     setIsDragging(false);
+    if (touchStartX.current === null || touchStartY.current === null) {
+      return;
+    }
     const dx = dragOffset.x;
     const dy = dragOffset.y;
     const elapsed = Date.now() - touchStartTime.current;

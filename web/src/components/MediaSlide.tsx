@@ -251,7 +251,6 @@ export const MediaSlide = forwardRef<MediaSlideHandle, MediaSlideProps>(function
           {isAlbum && albumUrls.length > 1 && albumIndex > 0 && (
             <button
               onClick={handlePrevPhoto}
-              onTouchStart={handlePrevPhoto}
               aria-label="Previous photo"
               className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-white flex items-center justify-center hover:bg-black/90 active:scale-90 transition-all shadow-xl cursor-pointer pointer-events-auto"
             >
@@ -262,7 +261,6 @@ export const MediaSlide = forwardRef<MediaSlideHandle, MediaSlideProps>(function
           {isAlbum && albumUrls.length > 1 && albumIndex < albumUrls.length - 1 && (
             <button
               onClick={handleNextPhoto}
-              onTouchStart={handleNextPhoto}
               aria-label="Next photo"
               className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-white flex items-center justify-center hover:bg-black/90 active:scale-90 transition-all shadow-xl cursor-pointer pointer-events-auto"
             >

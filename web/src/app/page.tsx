@@ -115,7 +115,7 @@ export default function HomePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, tweetUrl: item.tweet_url }),
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(25000),
       });
     } catch (e) {
       console.error(`Failed to execute ${action}:`, e);
