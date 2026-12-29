@@ -13,11 +13,32 @@ final class QueueViewModel {
 
     var items: [MediaItem] = []
     var activeList: String = "1"
+    var activeFilter: MediaFilter = .all
     var isLoading = false
     var errorMessage: String?
     var actionError: String?
     var undoState: UndoState?
     var isPlaying = true
+
+    var filteredItems: [MediaItem] {
+        switch activeFilter {
+        case .all:
+            return items
+        case .video:
+            return items.filter { $0.type == .video }
+        case .photo:
+            return items.filter { $0.type == .photo || $0.type == .album }
+        }
+    }
+
+    var currentItem: MediaItem? {
+        filteredItems.first
+    }
+
+    func setFilter(_ filter: MediaFilter) {
+        activeFilter = filter
+        isPlaying = true
+    }
 
     private var actionQueue: ActionQueue?
     private var configuredClient: APIClient?
@@ -118,7 +139,7 @@ final class QueueViewModel {
     }
 
     func prefetchUpcoming(using pool: VideoPlayerPool, settings: AppSettings) {
-        let upcoming = Array(items.dropFirst().prefix(2))
+        let upcoming = Array(filteredItems.dropFirst().prefix(2))
         pool.preload(
             items: upcoming,
             baseURL: settings.normalizedBaseURL,

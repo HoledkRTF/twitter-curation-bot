@@ -34,7 +34,7 @@ struct QueueView: View {
                     .foregroundStyle(.white.opacity(0.8))
             } else if let error = vm.errorMessage, vm.items.isEmpty {
                 errorView(error)
-            } else if let current = vm.items.first {
+            } else if let current = vm.currentItem {
                 activeCard(current)
             } else {
                 emptyQueueView
@@ -46,7 +46,7 @@ struct QueueView: View {
             await vm.loadInitial()
             syncCurrentVideo()
         }
-        .onChange(of: vm.items.first?.id) { _, _ in
+        .onChange(of: vm.currentItem?.id) { _, _ in
             albumIndex = 0
             captionExpanded = false
             syncCurrentVideo()
@@ -233,72 +233,168 @@ struct QueueView: View {
                     .padding(.top, 8)
             }
 
+            filterPillRow
+                .padding(.top, 8)
+
             Spacer()
 
-            // Bottom zone: minimal left caption + right vertical action rail, then full-width scrubber
-            VStack(spacing: 10) {
-                HStack(alignment: .bottom, spacing: 12) {
+            // Bottom zone: adaptive horizontal row for landscape clips, vertical rail for portrait/square
+            if isLandscape(item) {
+                VStack(spacing: 12) {
                     captionArea(item)
 
-                    VStack(spacing: 12) {
-                        railButton(
-                            systemImage: "heart.fill",
-                            tint: .pink,
-                            size: 48
-                        ) {
-                            commitAction(.like, on: item)
-                        }
+                    if item.type == .video && pool.duration > 0 {
+                        VideoScrubBar(pool: pool)
+                    }
 
-                        railButton(
-                            systemImage: "xmark",
-                            tint: .white.opacity(0.92),
-                            size: 44
-                        ) {
-                            commitAction(.skip, on: item)
-                        }
+                    horizontalActionRow(item)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            } else {
+                VStack(spacing: 10) {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        captionArea(item)
 
-                        if item.type == .video {
+                        VStack(spacing: 12) {
                             railButton(
-                                systemImage: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                tint: settings.isMuted ? .white.opacity(0.6) : .white,
+                                systemImage: "heart.fill",
+                                tint: .pink,
+                                size: 48
+                            ) {
+                                commitAction(.like, on: item)
+                            }
+
+                            railButton(
+                                systemImage: "xmark",
+                                tint: .white.opacity(0.92),
+                                size: 44
+                            ) {
+                                commitAction(.skip, on: item)
+                            }
+
+                            if item.type == .video {
+                                railButton(
+                                    systemImage: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                    tint: settings.isMuted ? .white.opacity(0.6) : .white,
+                                    size: 40
+                                ) {
+                                    settings.isMuted.toggle()
+                                }
+                            }
+
+                            railButton(
+                                systemImage: settings.videoFillMode
+                                    ? "arrow.down.right.and.arrow.up.left"
+                                    : "arrow.up.left.and.arrow.down.right",
+                                tint: .white.opacity(0.85),
                                 size: 40
                             ) {
-                                settings.isMuted.toggle()
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    settings.videoFillMode.toggle()
+                                }
                             }
-                        }
 
-                        railButton(
-                            systemImage: settings.videoFillMode
-                                ? "arrow.down.right.and.arrow.up.left"
-                                : "arrow.up.left.and.arrow.down.right",
-                            tint: .white.opacity(0.85),
-                            size: 40
-                        ) {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                settings.videoFillMode.toggle()
-                            }
-                        }
-
-                        if let tweetURL = URL(string: item.tweetURL) {
-                            Link(destination: tweetURL) {
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.9))
-                                    .frame(width: 40, height: 40)
-                                    .background(.ultraThinMaterial, in: Circle())
-                                    .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
+                            if let tweetURL = URL(string: item.tweetURL) {
+                                Link(destination: tweetURL) {
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.9))
+                                        .frame(width: 40, height: 40)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                        .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
+                                }
                             }
                         }
                     }
-                }
 
-                if item.type == .video && pool.duration > 0 {
-                    VideoScrubBar(pool: pool)
+                    if item.type == .video && pool.duration > 0 {
+                        VideoScrubBar(pool: pool)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            }
+        }
+    }
+
+    private var filterPillRow: some View {
+        HStack(spacing: 4) {
+            ForEach(MediaFilter.allCases) { filter in
+                Button(filter.title) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        vm.setFilter(filter)
+                    }
+                }
+                .font(.caption2.weight(.bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(vm.activeFilter == filter ? Color.white.opacity(0.92) : Color.clear, in: Capsule())
+                .foregroundStyle(vm.activeFilter == filter ? Color.black : Color.white.opacity(0.75))
+            }
+        }
+        .padding(3)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 0.5))
+    }
+
+    private func isLandscape(_ item: MediaItem) -> Bool {
+        guard let w = item.width, let h = item.height, w > 0, h > 0 else { return false }
+        return w > h
+    }
+
+    private func horizontalActionRow(_ item: MediaItem) -> some View {
+        HStack(spacing: 14) {
+            railButton(
+                systemImage: "xmark",
+                tint: .white.opacity(0.92),
+                size: 46
+            ) {
+                commitAction(.skip, on: item)
+            }
+
+            railButton(
+                systemImage: "heart.fill",
+                tint: .pink,
+                size: 52
+            ) {
+                commitAction(.like, on: item)
+            }
+
+            if item.type == .video {
+                railButton(
+                    systemImage: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    tint: settings.isMuted ? .white.opacity(0.6) : .white,
+                    size: 42
+                ) {
+                    settings.isMuted.toggle()
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 10)
+
+            railButton(
+                systemImage: settings.videoFillMode
+                    ? "arrow.down.right.and.arrow.up.left"
+                    : "arrow.up.left.and.arrow.down.right",
+                tint: .white.opacity(0.85),
+                size: 42
+            ) {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    settings.videoFillMode.toggle()
+                }
+            }
+
+            if let tweetURL = URL(string: item.tweetURL) {
+                Link(destination: tweetURL) {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 42, height: 42)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
+                }
+            }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func captionArea(_ item: MediaItem) -> some View {
@@ -308,7 +404,7 @@ struct QueueView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                Text("• \(vm.items.count) left")
+                Text("• \(vm.filteredItems.count) left")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.6))
             }
@@ -452,7 +548,7 @@ struct QueueView: View {
     }
 
     private func syncCurrentVideo() {
-        guard isTabActive, let current = vm.items.first else {
+        guard isTabActive, let current = vm.currentItem else {
             pool.pauseAll()
             return
         }

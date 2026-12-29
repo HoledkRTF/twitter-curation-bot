@@ -13,6 +13,12 @@ struct MediaSlideView: View {
         ZStack {
             Color(white: 0.04).ignoresSafeArea()
 
+            if !videoFillMode {
+                ambientBackground
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+
             if item.type == .video {
                 PlayerLayerView(
                     player: pool.player(for: item),
@@ -91,5 +97,36 @@ struct MediaSlideView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
         }
+    }
+
+    @ViewBuilder
+    private var ambientBackground: some View {
+        ZStack {
+            if item.type == .video {
+                PlayerLayerView(
+                    player: pool.player(for: item),
+                    videoGravity: .resizeAspectFill
+                )
+                .blur(radius: 42)
+                .scaleEffect(1.18)
+                .opacity(0.55)
+            } else {
+                let bgURL = item.isAlbum
+                    ? (item.albumURLs[safe: albumIndex] ?? item.url)
+                    : item.url
+                CachedAsyncImage(urlString: bgURL, size: "medium", contentMode: .fill)
+                    .blur(radius: 42)
+                    .scaleEffect(1.18)
+                    .opacity(0.55)
+            }
+            Color.black.opacity(0.42)
+        }
+        .clipped()
+    }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }
