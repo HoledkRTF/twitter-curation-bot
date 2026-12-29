@@ -565,20 +565,41 @@ struct QueueView: View {
 
     private var emptyQueueView: some View {
         VStack(spacing: 14) {
+            if !vm.items.isEmpty {
+                filterPillRow
+                    .padding(.bottom, 8)
+            }
             if let undo = vm.undoState {
                 topUndoToast(undo)
             }
-            Text("Queue All Cleared")
+            Text(vm.activeFilter == .all ? "Queue All Cleared" : "No \(vm.activeFilter.title) in Queue")
                 .font(.title2.bold())
-            Text("Run /scrape on Telegram or refresh later.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Button("Refresh") {
-                Task { await vm.loadInitial() }
+            Text(
+                vm.activeFilter == .all
+                    ? "Run /scrape on Telegram or refresh later."
+                    : "\(vm.items.count) other items are waiting under All."
+            )
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+
+            if vm.activeFilter != .all && !vm.items.isEmpty {
+                Button("Show All") {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        vm.setFilter(.all)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.white)
+                .foregroundStyle(.black)
+            } else {
+                Button("Refresh") {
+                    Task { await vm.loadInitial() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.white)
+                .foregroundStyle(.black)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.white)
-            .foregroundStyle(.black)
         }
         .padding()
     }
