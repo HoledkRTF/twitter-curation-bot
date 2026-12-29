@@ -1,0 +1,141 @@
+import Foundation
+import Observation
+import CurationCore
+
+@Observable
+@MainActor
+final class QueueViewModel {
+    struct UndoState: Identifiable {
+        let id = UUID()
+        let item: MediaItem
+        let action: SwipeAction
+    }
+
+    var items: [MediaItem] = []
+    var activeList: String = "1"
+    var isLoading = false
+    var errorMessage: String?
+    var actionError: String?
+    var undoState: UndoState?
+    var isPlaying = true
+
+    private var actionQueue: ActionQueue?
+    private var configuredClient: APIClient?
+    private var undoClearTask: Task<Void, Never>?
+    private var hasMore = false
+    private var nextOffset = 0
+    private var isLoadingMore = false
+
+    func configure(client: APIClient?) {
+        configuredClient = client
+        guard let client else {
+            actionQueue = nil
+            return
+        }
+        actionQueue = ActionQueue(client: client) { [weak self] msg in
+            Task { @MainActor in
+                self?.actionError = msg
+            }
+        }
+    }
+
+    func loadInitial() async {
+        guard let client = configuredClient else {
+            items = []
+            errorMessage = nil
+            return
+        }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let res = try await client.fetchQueue(limit: 40, offset: 0)
+            items = res.queue
+            activeList = res.activeList
+            hasMore = res.hasMore
+            nextOffset = res.queue.count
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    func loadMoreIfNeeded() async {
+        guard hasMore, !isLoadingMore, items.count <= 10, let client = configuredClient else { return }
+        isLoadingMore = true
+        do {
+            let res = try await client.fetchQueue(limit: 40, offset: nextOffset)
+            let existing = Set(items.map(\.tweetURL))
+            let fresh = res.queue.filter { !existing.contains($0.tweetURL) }
+            items.append(contentsOf: fresh)
+            hasMore = res.hasMore
+            nextOffset += res.queue.count
+        } catch {
+            actionError = error.localizedDescription
+        }
+        isLoadingMore = false
+    }
+
+    func perform(_ action: SwipeAction, on item: MediaItem) {
+        items.removeAll { $0.tweetURL == item.tweetURL }
+        isPlaying = true
+        actionError = nil
+
+        undoClearTask?.cancel()
+        undoState = UndoState(item: item, action: action)
+        undoClearTask = Task {
+            try? await Task.sleep(for: .seconds(4.5))
+            if !Task.isCancelled {
+                undoState = nil
+            }
+        }
+
+        if let actionQueue {
+            Task { await actionQueue.enqueue(action: action, tweetURL: item.tweetURL) }
+        }
+        Task { await loadMoreIfNeeded() }
+    }
+
+    func undoLast() {
+        guard let undoState else { return }
+        undoClearTask?.cancel()
+        self.undoState = nil
+        items.insert(undoState.item, at: 0)
+        isPlaying = true
+        if let actionQueue {
+            Task { await actionQueue.enqueueUndo(item: undoState.item, previousAction: undoState.action) }
+        }
+    }
+
+    func switchList(to target: String) async {
+        guard target != activeList, let client = configuredClient else { return }
+        activeList = target
+        do {
+            try await client.switchList(target)
+            await loadInitial()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func prefetchUpcoming(using pool: VideoPlayerPool, settings: AppSettings) {
+        let upcoming = Array(items.dropFirst().prefix(2))
+        pool.preload(
+            items: upcoming,
+            baseURL: settings.normalizedBaseURL,
+            apiToken: settings.apiToken,
+            forceProxy: settings.forceProxy
+        )
+        let photoURLs = upcoming.flatMap { $0.type == .video ? [] : $0.albumURLs }
+        if !photoURLs.isEmpty {
+            Task {
+                await ImagePipeline.shared.prefetch(
+                    urls: photoURLs,
+                    size: "large",
+                    baseURL: settings.normalizedBaseURL,
+                    apiToken: settings.apiToken,
+                    forceProxy: settings.forceProxy
+                )
+            }
+        }
+    }
+}

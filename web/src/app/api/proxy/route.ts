@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isAuthEnabled, requireAuth } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const authError = requireAuth(req);
+  if (authError) return authError;
+
   const url = req.nextUrl.searchParams.get('url');
   if (!url) {
     return new NextResponse('Missing url parameter', { status: 400 });
@@ -46,7 +50,12 @@ export async function GET(req: NextRequest) {
       if (val) responseHeaders.set(h, val);
     });
     responseHeaders.set('Access-Control-Allow-Origin', '*');
-    responseHeaders.set('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
+    responseHeaders.set(
+      'Cache-Control',
+      isAuthEnabled()
+        ? 'private, max-age=86400'
+        : 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800'
+    );
 
     return new NextResponse(upstream.body, {
       status: upstream.status,

@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStoreClient } from '@/lib/apify';
+import { requireAuth } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
+  const authError = requireAuth(req);
+  if (authError) return authError;
+
   try {
     const { active_list, list1_url, list2_url } = await req.json();
     const store = await getStoreClient();

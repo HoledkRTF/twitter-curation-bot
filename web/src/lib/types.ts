@@ -12,6 +12,17 @@ export interface MediaItem {
   source_list_num?: string;
 }
 
+export interface SavedItem extends MediaItem {
+  saved_at: string;
+}
+
+export interface MediaCollection {
+  id: string;
+  name: string;
+  created_at: string;
+  tweet_urls: string[];
+}
+
 export interface BotStats {
   loved: number;
   skipped: number;

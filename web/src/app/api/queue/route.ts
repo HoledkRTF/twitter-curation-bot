@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStoreClient } from '@/lib/apify';
+import { isAuthEnabled, requireAuth } from '@/lib/auth';
 import { MediaItem, BotStats } from '@/lib/types';
 import { getCachedQueue, setCachedQueue } from '@/lib/cache';
 
@@ -22,6 +23,12 @@ function sanitizeMediaItem(raw: any): MediaItem {
 }
 
 export async function GET(req: NextRequest) {
+  const authError = requireAuth(req);
+  if (authError) return authError;
+  const cacheControl = isAuthEnabled()
+    ? 'private, no-store'
+    : 'public, s-maxage=3, stale-while-revalidate=15';
+
   try {
     const { searchParams } = new URL(req.url);
     const limit = parseInt(searchParams.get('limit') || '30', 10);
@@ -40,7 +47,7 @@ export async function GET(req: NextRequest) {
         },
         {
           headers: {
-            'Cache-Control': 'public, s-maxage=3, stale-while-revalidate=15',
+            'Cache-Control': cacheControl,
           },
         }
       );
@@ -93,7 +100,7 @@ export async function GET(req: NextRequest) {
       },
       {
         headers: {
-          'Cache-Control': 'public, s-maxage=3, stale-while-revalidate=15',
+          'Cache-Control': cacheControl,
         },
       }
     );

@@ -63,6 +63,40 @@ def _sync_set_records(records):
         if not success:
             print(f"Error: Failed to save {k} to KV store after 3 attempts.")
 
+def _merge_saved_like(saved_list, item, saved_at=None):
+    from datetime import datetime, timezone
+    tweet_url = item.get("tweet_url")
+    if not tweet_url:
+        return list(saved_list or [])
+    entry = {
+        "tweet_url": tweet_url,
+        "text": str(item.get("text") or "")[:800],
+        "screen_name": item.get("screen_name"),
+        "type": item.get("type") if item.get("type") in ("video", "photo", "album") else "photo",
+        "url": str(item.get("url") or ""),
+        "urls": list(item["urls"]) if isinstance(item.get("urls"), list) else None,
+        "width": item.get("width"),
+        "height": item.get("height"),
+        "duration_millis": item.get("duration_millis"),
+        "source_list": item.get("source_list"),
+        "source_list_num": item.get("source_list_num"),
+        "saved_at": saved_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    entry = {k: v for k, v in entry.items() if v is not None}
+    rest = [x for x in (saved_list or []) if isinstance(x, dict) and x.get("tweet_url") != tweet_url]
+    return [entry, *rest][:5000]
+
+def _sync_append_saved_like(item):
+    if not store_client or not isinstance(item, dict) or not item.get("tweet_url"):
+        return
+    try:
+        rec = store_client.get_record("saved_likes")
+        current = rec.get("value") if rec and isinstance(rec.get("value"), list) else []
+        updated = _merge_saved_like(current, item)
+        _sync_set_records({"saved_likes": updated})
+    except Exception as e:
+        print(f"Error appending saved_like to KV store: {e}")
+
 def load_data():
     tweet_queue = []
     history = []
@@ -1419,6 +1453,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             )
                         # Clean up interactive control message
                         await cleanup_reviewed_message(query, "like")
+                        if item:
+                            _storage_executor.submit(_sync_append_saved_like, dict(item))
                     else:
                         # Report failure so item is not silently lost (Finding 3)
                         try:

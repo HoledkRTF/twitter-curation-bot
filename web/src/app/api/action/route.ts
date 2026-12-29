@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStoreClient } from '@/lib/apify';
-import { MediaItem, BotStats } from '@/lib/types';
+import { MediaItem, BotStats, SavedItem, MediaCollection } from '@/lib/types';
 import { invalidateQueueCache } from '@/lib/cache';
+import { addSavedItem, removeSavedItem } from '@/lib/library';
+import { requireAuth } from '@/lib/auth';
 
 async function dispatchTelegramMedia(botToken: string, channelId: string, item: MediaItem): Promise<void> {
   const escapedText = (item.text || '')
@@ -51,6 +53,9 @@ async function dispatchTelegramMedia(botToken: string, channelId: string, item: 
 export const maxDuration = 30;
 
 export async function POST(req: NextRequest) {
+  const authError = requireAuth(req);
+  if (authError) return authError;
+
   try {
     const body = await req.json();
     const { action, tweetUrl, item: undoItem, previousAction } = body;
@@ -59,13 +64,17 @@ export async function POST(req: NextRequest) {
     }
 
     const store = await getStoreClient();
-    const [qRec, sRec] = await Promise.all([
+    const [qRec, sRec, savedRec, colRec] = await Promise.all([
       store.getRecord('queue'),
       store.getRecord('bot_stats'),
+      store.getRecord('saved_likes'),
+      store.getRecord('collections'),
     ]);
 
     let queue = (qRec?.value as unknown as MediaItem[]) || [];
     let stats = (sRec?.value as unknown as BotStats) || { loved: 0, skipped: 0 };
+    let savedLikes = (savedRec?.value as unknown as SavedItem[]) || [];
+    let collections = (colRec?.value as unknown as MediaCollection[]) || [];
 
     if (action === 'undo') {
       if (!undoItem) {
@@ -76,16 +85,24 @@ export async function POST(req: NextRequest) {
       }
       if (previousAction === 'like') {
         stats.loved = Math.max(0, (stats.loved || 0) - 1);
+        const updated = removeSavedItem(savedLikes, collections, undoItem.tweet_url);
+        savedLikes = updated.saved;
+        collections = updated.collections;
       } else {
         stats.skipped = Math.max(0, (stats.skipped || 0) - 1);
       }
 
       invalidateQueueCache();
 
-      await Promise.all([
+      const writes = [
         store.setRecord({ key: 'queue', value: queue as any }),
         store.setRecord({ key: 'bot_stats', value: stats as any }),
-      ]);
+      ];
+      if (previousAction === 'like') {
+        writes.push(store.setRecord({ key: 'saved_likes', value: savedLikes as any }));
+        writes.push(store.setRecord({ key: 'collections', value: collections as any }));
+      }
+      await Promise.all(writes);
 
       return NextResponse.json({ success: true, remainingCount: queue.length });
     }
@@ -103,6 +120,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'like') {
       stats.loved = (stats.loved || 0) + 1;
+      savedLikes = addSavedItem(savedLikes, item);
 
       const botToken = process.env.TELEGRAM_BOT_TOKEN;
       const channelId = process.env.TELEGRAM_CHANNEL_ID;
@@ -122,10 +140,14 @@ export async function POST(req: NextRequest) {
     queue.splice(itemIndex, 1);
     invalidateQueueCache();
 
-    await Promise.all([
+    const writes = [
       store.setRecord({ key: 'queue', value: queue as any }),
       store.setRecord({ key: 'bot_stats', value: stats as any }),
-    ]);
+    ];
+    if (action === 'like') {
+      writes.push(store.setRecord({ key: 'saved_likes', value: savedLikes as any }));
+    }
+    await Promise.all(writes);
 
     return NextResponse.json({ success: true, remainingCount: queue.length });
   } catch (err: any) {
