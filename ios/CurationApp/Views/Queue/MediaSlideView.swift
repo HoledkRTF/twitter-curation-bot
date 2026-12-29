@@ -76,10 +76,10 @@ struct MediaSlideView: View {
                 .clipped()
             }
 
-            // Subtle edge scrims so chrome floats cleanly without opaque black boxes.
+            // Subtle edge scrims so chrome floats cleanly without crushing ambient glow.
             VStack {
                 LinearGradient(
-                    colors: [.black.opacity(0.6), .clear],
+                    colors: [.black.opacity(0.35), .clear],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -88,7 +88,7 @@ struct MediaSlideView: View {
                 Spacer()
 
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.55), .black.opacity(0.88)],
+                    colors: [.clear, .black.opacity(0.35), .black.opacity(0.68)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -107,23 +107,23 @@ struct MediaSlideView: View {
                     Image(uiImage: frame)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .saturation(1.3)
-                        .blur(radius: 44)
-                        .scaleEffect(1.22)
-                        .opacity(0.72)
-                        .animation(.easeInOut(duration: 0.45), value: frame)
+                        .saturation(1.4)
+                        .blur(radius: 36)
+                        .scaleEffect(1.25)
+                        .opacity(0.85)
+                        .animation(.easeInOut(duration: 0.35), value: frame)
                 }
             } else {
                 let bgURL = item.isAlbum
                     ? (item.albumURLs[safe: albumIndex] ?? item.url)
                     : item.url
                 CachedAsyncImage(urlString: bgURL, size: "medium", contentMode: .fill)
-                    .saturation(1.25)
-                    .blur(radius: 44)
-                    .scaleEffect(1.22)
-                    .opacity(0.68)
+                    .saturation(1.3)
+                    .blur(radius: 36)
+                    .scaleEffect(1.25)
+                    .opacity(0.8)
             }
-            Color.black.opacity(0.32)
+            Color.black.opacity(0.18)
         }
         .clipped()
     }

@@ -59,6 +59,15 @@ struct SettingsView: View {
                         }
                     }
                 }
+
+                Section {
+                    HStack {
+                        Text("Version")
+                        Spacer()
+                        Text(appVersionLabel)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -84,6 +93,12 @@ struct SettingsView: View {
                 Task { cacheBytes = await ImagePipeline.shared.diskUsageBytes() }
             }
         }
+    }
+
+    private var appVersionLabel: String {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "v\(ver) (\(build))"
     }
 
     private func testConnection() async {

@@ -381,12 +381,15 @@ final class VideoPlayerPool {
 
     private func sampleAmbientFrameIfNeeded(at time: CMTime) {
         let now = CACurrentMediaTime()
-        if ambientFrame != nil && (now - lastAmbientSampleTime) < 0.6 { return }
+        if ambientFrame != nil && (now - lastAmbientSampleTime) < 0.5 { return }
         guard let activeID,
-              let output = slots[activeID]?.videoOutput,
-              output.hasNewPixelBuffer(forItemTime: time),
-              let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
+              let output = slots[activeID]?.videoOutput
         else { return }
+        let hostTime = output.itemTime(forHostTime: now)
+        let targetTime = hostTime.isValid ? hostTime : time
+        guard let buffer = output.copyPixelBuffer(forItemTime: targetTime, itemTimeForDisplay: nil) else {
+            return
+        }
         lastAmbientSampleTime = now
         let ciImage = CIImage(cvPixelBuffer: buffer)
         let extent = ciImage.extent
