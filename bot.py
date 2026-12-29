@@ -961,42 +961,158 @@ async def set_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 is_filling = False
 
 
-async def auto_scrape_job(context: ContextTypes.DEFAULT_TYPE):
-    global tweet_queue, history, unreviewed_count, bot_stats
-    if len(tweet_queue) >= 30:
-        return
-    active_url = get_active_list_url()
-    if not active_url:
-        return
-    list_id = active_url.split('?')[0].split('#')[0].rstrip('/').split('/')[-1]
+def _iso_now():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+def _fetch_kv_records(keys):
+    if not store_client:
+        return {}
+    out = {}
+    for k in keys:
+        try:
+            rec = store_client.get_record(k)
+            out[k] = rec.get("value") if isinstance(rec, dict) else None
+        except Exception as e:
+            print(f"Error reading {k} from KV store: {e}")
+            out[k] = None
+    return out
+
+def _list_url_for_num(list_num: str) -> str:
+    if str(list_num) == "2":
+        return list2_url
+    return list1_url or config.get('twitter_list_url', '')
+
+async def _run_targeted_scrape(list_num: str, target_count: int = 30) -> tuple[int, int]:
+    """Scrape the specified list, re-read fresh KV queue before merging, and persist."""
+    global tweet_queue, history
+    list_num = "2" if str(list_num) == "2" else "1"
+    target_url = _list_url_for_num(list_num)
+    if not target_url:
+        raise RuntimeError(f"List {list_num} URL is not configured.")
+
+    list_id = target_url.split('?')[0].split('#')[0].rstrip('/').split('/')[-1]
     history_set = set(history)
-    queue_urls = {q.get('url') for q in tweet_queue}
+    queue_urls = {q.get('url') for q in tweet_queue if isinstance(q, dict)}
     known_urls = history_set | queue_urls
+    items = await extract_media_from_twitter(list_id, target_count=target_count, known_urls=known_urls)
+
+    # Re-read fresh KV queue right before merging so likes/skips from iOS/web are not resurrected.
+    loop = asyncio.get_running_loop()
+    fresh = await loop.run_in_executor(None, _fetch_kv_records, ["queue"])
+    base_queue = fresh.get("queue") if isinstance(fresh.get("queue"), list) else list(tweet_queue)
+
+    history_set = set(history)
+    queue_urls = {q.get('url') for q in base_queue if isinstance(q, dict)}
+    added_items = []
+    for item in (items or []):
+        item['source_list'] = f"List {list_num}"
+        item['source_list_num'] = list_num
+        item_urls = item.get('urls', [item.get('url')])
+        if any(u not in history_set for u in item_urls) and item.get('url') not in queue_urls:
+            added_items.append(item)
+            for u in item_urls:
+                history.append(u)
+                history_set.add(u)
+            queue_urls.add(item.get('url'))
+
+    tweet_queue = added_items + base_queue
+    if len(history) > 8000:
+        history = history[-8000:]
+    save_data(tweet_queue, history, unreviewed_count, media_filter, custom_cookies, include_retweets, custom_list_url, bot_stats, keys={"queue", "history"})
+    return len(items or []), len(added_items)
+
+_sync_running = False
+
+async def sync_with_kv_job(context: ContextTypes.DEFAULT_TYPE):
+    """Two-way sync between Apify KV and bot RAM every 15s, plus remote scrape_request execution."""
+    global tweet_queue, active_list, list1_url, list2_url, custom_list_url, media_filter, _sync_running
+    if not store_client or _sync_running:
+        return
+    _sync_running = True
     try:
-        items = await extract_media_from_twitter(list_id, target_count=30, known_urls=known_urls)
-        if not items:
-            return
-        history_set = set(history)
-        queue_urls = {q.get('url') for q in tweet_queue}
-        count = 0
-        added_items = []
-        for item in items:
-            item['source_list'] = f"List {active_list}"
-            item['source_list_num'] = active_list
-            url = item['url']
-            if url not in history_set and url not in queue_urls:
-                added_items.append(item)
-                history.append(url)
-                history_set.add(url)
-                count += 1
-        if added_items:
-            tweet_queue = added_items + tweet_queue
-            if len(history) > 8000:
-                history = history[-8000:]
-            save_data(tweet_queue, history, unreviewed_count, media_filter, custom_cookies, include_retweets, custom_list_url, bot_stats, keys={"queue", "history"})
-            print(f"Auto-scrape completed: found {count} new items from List {active_list}.")
+        loop = asyncio.get_running_loop()
+        data = await loop.run_in_executor(
+            None,
+            _fetch_kv_records,
+            ["active_list", "list1_url", "list2_url", "media_filter", "queue", "scrape_request"],
+        )
+        if isinstance(data.get("list1_url"), str) and data["list1_url"]:
+            list1_url = data["list1_url"]
+        if isinstance(data.get("list2_url"), str) and data["list2_url"]:
+            list2_url = data["list2_url"]
+        if data.get("active_list") in ("1", "2", 1, 2):
+            active_list = str(data["active_list"])
+            custom_list_url = get_active_list_url()
+        if data.get("media_filter") in ("all", "video", "photo"):
+            media_filter = data["media_filter"]
+
+        lock = get_scrape_lock()
+        if not lock.locked() and isinstance(data.get("queue"), list):
+            tweet_queue = data["queue"]
+
+        req = data.get("scrape_request")
+        if isinstance(req, dict) and req.get("status") == "pending":
+            req_list = "2" if str(req.get("list_num")) == "2" else "1"
+            req_target = max(10, min(50, int(req.get("target_count") or 30)))
+            running_req = dict(req)
+            running_req["status"] = "running"
+            running_req["updated_at"] = _iso_now()
+            running_req["message"] = f"Scraping List {req_list}..."
+            _storage_executor.submit(_sync_set_records, {"scrape_request": running_req})
+
+            async with lock:
+                try:
+                    total_scraped, added = await _run_targeted_scrape(req_list, target_count=req_target)
+                    done_req = dict(running_req)
+                    done_req["status"] = "done"
+                    done_req["added"] = added
+                    done_req["updated_at"] = _iso_now()
+                    done_req["message"] = (
+                        f"Added {added} new item{'s' if added != 1 else ''} from List {req_list}."
+                        if added > 0
+                        else f"Checked {total_scraped} posts on List {req_list}; no new items found."
+                    )
+                    _storage_executor.submit(_sync_set_records, {"scrape_request": done_req})
+                except Exception as e:
+                    err_req = dict(running_req)
+                    err_req["status"] = "error"
+                    err_req["updated_at"] = _iso_now()
+                    err_req["message"] = str(e)[:240]
+                    _storage_executor.submit(_sync_set_records, {"scrape_request": err_req})
     except Exception as e:
-        print(f"Auto-scrape failed: {e}")
+        print(f"sync_with_kv_job error: {e}")
+    finally:
+        _sync_running = False
+
+async def auto_scrape_job(context: ContextTypes.DEFAULT_TYPE):
+    lock = get_scrape_lock()
+    if lock.locked():
+        return
+    counts = {"1": 0, "2": 0}
+    for item in tweet_queue:
+        if isinstance(item, dict):
+            num = "2" if str(item.get("source_list_num")) == "2" else "1"
+            counts[num] += 1
+
+    target_list = None
+    if counts.get(active_list, 0) < 15 and _list_url_for_num(active_list):
+        target_list = active_list
+    elif list1_url and counts["1"] < 15:
+        target_list = "1"
+    elif list2_url and counts["2"] < 15:
+        target_list = "2"
+
+    if not target_list:
+        return
+
+    async with lock:
+        try:
+            _, added = await _run_targeted_scrape(target_list, target_count=30)
+            if added:
+                print(f"Auto-scrape completed: found {added} new items from List {target_list}.")
+        except Exception as e:
+            print(f"Auto-scrape failed for List {target_list}: {e}")
 async def fill_buffer(chat_id, context: ContextTypes.DEFAULT_TYPE, notify_if_empty=False):
     global unreviewed_count, is_filling
     
@@ -1601,7 +1717,8 @@ async def post_init(application: Application):
         await application.bot.delete_webhook(drop_pending_updates=False)
     except Exception as e:
         print(f"Failed to delete webhook during post_init: {e}")
-    application.job_queue.run_repeating(auto_scrape_job, interval=3600, first=60)
+    application.job_queue.run_repeating(sync_with_kv_job, interval=15, first=10)
+    application.job_queue.run_repeating(auto_scrape_job, interval=1800, first=60)
     await application.bot.set_my_commands([
         ("lists", "View and switch between your 2 Twitter lists"),
         ("list1", "Switch to or set List 1 (e.g. /list1 or /list1 <url>)"),

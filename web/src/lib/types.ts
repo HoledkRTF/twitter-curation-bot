@@ -27,3 +27,14 @@ export interface BotStats {
   loved: number;
   skipped: number;
 }
+
+export interface ScrapeRequest {
+  id: string;
+  list_num: '1' | '2';
+  target_count: number;
+  status: 'pending' | 'running' | 'done' | 'error';
+  requested_at: string;
+  updated_at: string;
+  added?: number;
+  message?: string;
+}

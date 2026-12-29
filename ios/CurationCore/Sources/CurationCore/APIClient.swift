@@ -203,4 +203,19 @@ public struct APIClient: Sendable {
         )
         return try await perform(req, as: CollectionsResponse.self).collections
     }
+
+    public func fetchScrapeStatus() async throws -> ScrapeStatusResponse {
+        let req = try makeRequest(path: "api/scrape", timeout: 12)
+        return try await perform(req, as: ScrapeStatusResponse.self)
+    }
+
+    public func requestScrape(listNum: String, targetCount: Int = 30) async throws -> ScrapeStatusResponse {
+        struct Payload: Encodable {
+            let list_num: String
+            let target_count: Int
+        }
+        let body = try encoder.encode(Payload(list_num: listNum, target_count: targetCount))
+        let req = try makeRequest(path: "api/scrape", method: "POST", body: body, timeout: 15)
+        return try await perform(req, as: ScrapeStatusResponse.self)
+    }
 }

@@ -19,6 +19,9 @@ final class QueueViewModel {
     var actionError: String?
     var undoState: UndoState?
     var isPlaying = true
+    var lastSyncedAt: Date?
+    var isScraping = false
+    var scrapeMessage: String?
 
     var listItems: [MediaItem] {
         items.filter { ($0.sourceListNum ?? "1") == activeList }
@@ -48,6 +51,8 @@ final class QueueViewModel {
     private var actionQueue: ActionQueue?
     private var configuredClient: APIClient?
     private var undoClearTask: Task<Void, Never>?
+    private var scrapePollTask: Task<Void, Never>?
+    private var lastAutoScrapeByList: [String: Date] = [:]
     private var hasMore = false
     private var nextOffset = 0
     private var isLoadingMore = false
@@ -79,10 +84,77 @@ final class QueueViewModel {
             activeList = res.activeList
             hasMore = res.hasMore
             nextOffset = res.queue.count
+            lastSyncedAt = Date()
         } catch {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    func refreshInBackground(force: Bool = false) async {
+        guard !isLoading, let client = configuredClient else { return }
+        if !force, let last = lastSyncedAt, Date().timeIntervalSince(last) < 15 { return }
+        if let actionQueue, await actionQueue.pendingCount > 0 { return }
+
+        do {
+            let res = try await client.fetchQueue(limit: 60, offset: 0)
+            // Re-check pending actions after network hop so we never resurrect an optimistic swipe.
+            if let actionQueue, await actionQueue.pendingCount > 0 { return }
+            items = res.queue
+            hasMore = res.hasMore
+            nextOffset = res.queue.count
+            lastSyncedAt = Date()
+        } catch {
+            // Silent background sync keeps current queue visible on transient failures.
+        }
+    }
+
+    func autoScrapeIfEmpty() {
+        guard !isLoading, !isScraping, listItems.isEmpty, configuredClient != nil else { return }
+        let target = activeList
+        if let last = lastAutoScrapeByList[target], Date().timeIntervalSince(last) < 60 { return }
+        lastAutoScrapeByList[target] = Date()
+        Task { await triggerScrape(forList: target) }
+    }
+
+    func triggerScrape(forList listNum: String) async {
+        guard !isScraping, let client = configuredClient else { return }
+        isScraping = true
+        scrapeMessage = "Syncing List \(listNum) from Telegram bot…"
+        scrapePollTask?.cancel()
+
+        do {
+            let initial = try await client.requestScrape(listNum: listNum, targetCount: 30)
+            if let msg = initial.request?.message, !msg.isEmpty {
+                scrapeMessage = msg
+            }
+            scrapePollTask = Task { [weak self] in
+                guard let self else { return }
+                for _ in 0..<24 {
+                    try? await Task.sleep(for: .seconds(3))
+                    if Task.isCancelled { return }
+                    guard let statusRes = try? await client.fetchScrapeStatus(),
+                          let req = statusRes.request,
+                          req.listNum == listNum
+                    else { continue }
+                    self.scrapeMessage = req.message
+                    if req.status == "done" {
+                        await self.loadInitial()
+                        self.isScraping = false
+                        return
+                    }
+                    if req.status == "error" {
+                        self.isScraping = false
+                        return
+                    }
+                }
+                self.scrapeMessage = "Waiting for Telegram bot sync. Make sure bot.py is redeployed, then tap Refresh."
+                self.isScraping = false
+            }
+        } catch {
+            scrapeMessage = error.localizedDescription
+            isScraping = false
+        }
     }
 
     func loadMoreIfNeeded() async {
@@ -135,9 +207,11 @@ final class QueueViewModel {
     func switchList(to target: String) async {
         guard target != activeList, let client = configuredClient else { return }
         activeList = target
+        scrapeMessage = nil
         do {
             try await client.switchList(target)
-            await loadInitial()
+            await refreshInBackground(force: true)
+            autoScrapeIfEmpty()
         } catch {
             actionError = error.localizedDescription
         }

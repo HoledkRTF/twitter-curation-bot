@@ -131,4 +131,30 @@ final class CurationCoreTests: XCTestCase {
         XCTAssertTrue(bodies[0].contains("status\\/1") || bodies[0].contains("status/1"))
         XCTAssertTrue(bodies[1].contains("status\\/2") || bodies[1].contains("status/2"))
     }
+
+    func testScrapeStatusDecoding() throws {
+        let json = """
+        {
+          "request": {
+            "id": "req-1",
+            "list_num": "2",
+            "target_count": 30,
+            "status": "done",
+            "requested_at": "2026-12-30T00:00:00.000Z",
+            "updated_at": "2026-12-30T00:00:10.000Z",
+            "added": 12,
+            "message": "Added 12 new items from List 2"
+          },
+          "listCounts": { "1": 29, "2": 12 },
+          "active_list": "2",
+          "totalCount": 41
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(ScrapeStatusResponse.self, from: json)
+        XCTAssertEqual(decoded.request?.status, "done")
+        XCTAssertEqual(decoded.request?.listNum, "2")
+        XCTAssertEqual(decoded.request?.added, 12)
+        XCTAssertEqual(decoded.listCounts["2"], 12)
+    }
 }

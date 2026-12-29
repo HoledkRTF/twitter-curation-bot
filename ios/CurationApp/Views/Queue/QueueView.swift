@@ -54,6 +54,7 @@ struct QueueView: View {
         .onChange(of: isTabActive) { _, active in
             if active {
                 syncCurrentVideo()
+                Task { await vm.refreshInBackground() }
             } else {
                 pool.pauseAll()
             }
@@ -61,8 +62,17 @@ struct QueueView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && isTabActive {
                 pool.updatePlayback(muted: settings.isMuted, playing: vm.isPlaying)
+                Task { await vm.refreshInBackground() }
             } else {
                 pool.pauseAll()
+            }
+        }
+        .task(id: "\(isTabActive)|\(scenePhase == .active)") {
+            guard isTabActive && scenePhase == .active else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                if Task.isCancelled { break }
+                await vm.refreshInBackground()
             }
         }
         .onChange(of: settings.isMuted) { _, muted in
@@ -604,26 +614,41 @@ struct QueueView: View {
                 }
 
                 if vm.listItems.isEmpty && !vm.items.isEmpty {
-                    Text("No Items in List \(vm.activeList)")
+                    if vm.isScraping {
+                        ProgressView()
+                            .controlSize(.large)
+                            .tint(.white)
+                    }
+                    Text(vm.isScraping ? "Syncing List \(vm.activeList)…" : "No Items in List \(vm.activeList)")
                         .font(.title2.bold())
-                    Text("Run /scrape on Telegram to pull from List \(vm.activeList), or switch to List \(otherList) (\(otherListCount) waiting).")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    Text(
+                        vm.scrapeMessage
+                            ?? "Tap Scrape to pull fresh posts from List \(vm.activeList), or switch to List \(otherList) (\(otherListCount) waiting)."
+                    )
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                     HStack(spacing: 12) {
-                        Button("Switch to L\(otherList)") {
-                            Task { await vm.switchList(to: otherList) }
+                        Button(vm.isScraping ? "Syncing…" : "Scrape L\(vm.activeList)") {
+                            Task { await vm.triggerScrape(forList: vm.activeList) }
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.white)
                         .foregroundStyle(.black)
+                        .disabled(vm.isScraping)
 
-                        Button("Refresh") {
-                            Task { await vm.loadInitial() }
+                        Button("Switch to L\(otherList)") {
+                            Task { await vm.switchList(to: otherList) }
                         }
                         .buttonStyle(.bordered)
                         .tint(.white)
                     }
+                    Button("Refresh") {
+                        Task { await vm.loadInitial() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(.top, 2)
                 } else if vm.activeFilter != .all && !vm.listItems.isEmpty {
                     Text("No \(vm.activeFilter.title) in List \(vm.activeList)")
                         .font(.title2.bold())

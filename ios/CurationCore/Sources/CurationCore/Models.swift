@@ -217,6 +217,42 @@ public struct CreateCollectionResponse: Codable, Sendable {
     public let collections: [MediaCollection]
 }
 
+public struct ScrapeRequest: Codable, Hashable, Sendable {
+    public let id: String
+    public let listNum: String
+    public let targetCount: Int
+    public let status: String
+    public let requestedAt: String
+    public let updatedAt: String
+    public let added: Int?
+    public let message: String?
+
+    public enum CodingKeys: String, CodingKey {
+        case id
+        case listNum = "list_num"
+        case targetCount = "target_count"
+        case status
+        case requestedAt = "requested_at"
+        case updatedAt = "updated_at"
+        case added
+        case message
+    }
+}
+
+public struct ScrapeStatusResponse: Codable, Sendable {
+    public let request: ScrapeRequest?
+    public let listCounts: [String: Int]
+    public let activeList: String?
+    public let totalCount: Int?
+
+    public enum CodingKeys: String, CodingKey {
+        case request
+        case listCounts
+        case activeList = "active_list"
+        case totalCount
+    }
+}
+
 public enum MediaURLHelper {
     public static let browserUserAgent =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
