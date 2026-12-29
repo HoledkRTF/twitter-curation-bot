@@ -103,23 +103,27 @@ struct MediaSlideView: View {
     private var ambientBackground: some View {
         ZStack {
             if item.type == .video {
-                PlayerLayerView(
-                    player: pool.player(for: item),
-                    videoGravity: .resizeAspectFill
-                )
-                .blur(radius: 42)
-                .scaleEffect(1.18)
-                .opacity(0.55)
+                if let frame = pool.ambientFrame {
+                    Image(uiImage: frame)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .saturation(1.3)
+                        .blur(radius: 44)
+                        .scaleEffect(1.22)
+                        .opacity(0.72)
+                        .animation(.easeInOut(duration: 0.45), value: frame)
+                }
             } else {
                 let bgURL = item.isAlbum
                     ? (item.albumURLs[safe: albumIndex] ?? item.url)
                     : item.url
                 CachedAsyncImage(urlString: bgURL, size: "medium", contentMode: .fill)
-                    .blur(radius: 42)
-                    .scaleEffect(1.18)
-                    .opacity(0.55)
+                    .saturation(1.25)
+                    .blur(radius: 44)
+                    .scaleEffect(1.22)
+                    .opacity(0.68)
             }
-            Color.black.opacity(0.42)
+            Color.black.opacity(0.32)
         }
         .clipped()
     }

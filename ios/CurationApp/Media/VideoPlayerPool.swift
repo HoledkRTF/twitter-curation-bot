@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Foundation
 import Observation
 import UIKit
@@ -14,6 +15,7 @@ final class VideoPlayerPool {
         var usingProxy: Bool
         var statusObserver: NSKeyValueObservation?
         var endObserver: NSObjectProtocol?
+        var videoOutput: AVPlayerItemVideoOutput?
 
         init(item: MediaItem, urlIndex: Int, usingProxy: Bool) {
             self.item = item
@@ -43,12 +45,15 @@ final class VideoPlayerPool {
     private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
     private var isSeekInFlight = false
     private var pendingSeek: (time: Double, exact: Bool)?
+    private var lastAmbientSampleTime: CFTimeInterval = 0
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     var currentTime: Double = 0
     var duration: Double = 0
     var isBuffering: Bool = true
     var hasFailed: Bool = false
     var isScrubbing: Bool = false
+    var ambientFrame: UIImage?
 
     private let maxSlots = 3
 
@@ -107,6 +112,8 @@ final class VideoPlayerPool {
             isScrubbing = false
             isSeekInFlight = false
             pendingSeek = nil
+            ambientFrame = nil
+            lastAmbientSampleTime = 0
         }
 
         activeID = item.id
@@ -228,6 +235,8 @@ final class VideoPlayerPool {
         isScrubbing = false
         isSeekInFlight = false
         pendingSeek = nil
+        ambientFrame = nil
+        lastAmbientSampleTime = 0
     }
 
     private func evictInactive() {
@@ -289,6 +298,11 @@ final class VideoPlayerPool {
         let asset = AVURLAsset(url: resolvedURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let playerItem = AVPlayerItem(asset: asset)
         playerItem.preferredForwardBufferDuration = 4.0
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        playerItem.add(output)
+        slot.videoOutput = output
         slot.player.replaceCurrentItem(with: playerItem)
 
         slot.statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self, weak slot] observed, _ in
@@ -360,7 +374,26 @@ final class VideoPlayerPool {
                 if let total = player?.currentItem?.duration.seconds, total.isFinite, total > 0 {
                     self.duration = total
                 }
+                self.sampleAmbientFrameIfNeeded(at: time)
             }
+        }
+    }
+
+    private func sampleAmbientFrameIfNeeded(at time: CMTime) {
+        let now = CACurrentMediaTime()
+        if ambientFrame != nil && (now - lastAmbientSampleTime) < 0.6 { return }
+        guard let activeID,
+              let output = slots[activeID]?.videoOutput,
+              output.hasNewPixelBuffer(forItemTime: time),
+              let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
+        else { return }
+        lastAmbientSampleTime = now
+        let ciImage = CIImage(cvPixelBuffer: buffer)
+        let extent = ciImage.extent
+        let scale = min(1.0, 96.0 / max(1.0, max(extent.width, extent.height)))
+        let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        if let cgImage = ciContext.createCGImage(scaled, from: scaled.extent) {
+            ambientFrame = UIImage(cgImage: cgImage)
         }
     }
 
