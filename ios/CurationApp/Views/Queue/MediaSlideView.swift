@@ -101,31 +101,32 @@ struct MediaSlideView: View {
 
     @ViewBuilder
     private var ambientBackground: some View {
-        ZStack {
-            if item.type == .video {
-                if let frame = pool.ambientFrame {
-                    Image(uiImage: frame)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .saturation(1.4)
-                        .blur(radius: 36)
-                        .scaleEffect(1.25)
-                        .opacity(0.85)
-                        .animation(.easeInOut(duration: 0.35), value: frame)
+        Color.clear
+            .overlay {
+                ZStack {
+                    if item.type == .video {
+                        if let frame = pool.ambientFrame {
+                            Image(uiImage: frame)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .saturation(1.35)
+                                .opacity(0.88)
+                                .animation(.easeInOut(duration: 0.35), value: frame)
+                        }
+                    } else {
+                        let bgURL = item.isAlbum
+                            ? (item.albumURLs[safe: albumIndex] ?? item.url)
+                            : item.url
+                        CachedAsyncImage(urlString: bgURL, size: "medium", contentMode: .fill)
+                            .saturation(1.3)
+                            .blur(radius: 32)
+                            .scaleEffect(1.2)
+                            .opacity(0.8)
+                    }
+                    Color.black.opacity(0.16)
                 }
-            } else {
-                let bgURL = item.isAlbum
-                    ? (item.albumURLs[safe: albumIndex] ?? item.url)
-                    : item.url
-                CachedAsyncImage(urlString: bgURL, size: "medium", contentMode: .fill)
-                    .saturation(1.3)
-                    .blur(radius: 36)
-                    .scaleEffect(1.25)
-                    .opacity(0.8)
             }
-            Color.black.opacity(0.18)
-        }
-        .clipped()
+            .clipped()
     }
 }
 

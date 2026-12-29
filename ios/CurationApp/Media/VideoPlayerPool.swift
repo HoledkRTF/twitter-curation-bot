@@ -217,6 +217,8 @@ final class VideoPlayerPool {
                 if let next = self.pendingSeek {
                     self.pendingSeek = nil
                     self.enqueueSeek(to: next.time, exact: next.exact)
+                } else {
+                    self.sampleAmbientFrameIfNeeded(at: cm, force: true)
                 }
             }
         }
@@ -315,6 +317,7 @@ final class VideoPlayerPool {
                         self.hasFailed = false
                         let sec = observed.duration.seconds
                         if sec.isFinite && sec > 0 { self.duration = sec }
+                        self.sampleAmbientFrameIfNeeded(at: observed.currentTime(), force: true)
                     }
                 case .failed:
                     self.handleFailure(item: item, slot: slot, baseURL: baseURL, apiToken: apiToken)
@@ -379,14 +382,14 @@ final class VideoPlayerPool {
         }
     }
 
-    private func sampleAmbientFrameIfNeeded(at time: CMTime) {
+    private func sampleAmbientFrameIfNeeded(at time: CMTime, force: Bool = false) {
         let now = CACurrentMediaTime()
-        if ambientFrame != nil && (now - lastAmbientSampleTime) < 0.5 { return }
+        if !force && ambientFrame != nil && (now - lastAmbientSampleTime) < 0.5 { return }
         guard let activeID,
               let output = slots[activeID]?.videoOutput
         else { return }
         let hostTime = output.itemTime(forHostTime: now)
-        let targetTime = hostTime.isValid ? hostTime : time
+        let targetTime = (force || !hostTime.isValid) ? time : hostTime
         guard let buffer = output.copyPixelBuffer(forItemTime: targetTime, itemTimeForDisplay: nil) else {
             return
         }
@@ -395,7 +398,11 @@ final class VideoPlayerPool {
         let extent = ciImage.extent
         let scale = min(1.0, 96.0 / max(1.0, max(extent.width, extent.height)))
         let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        if let cgImage = ciContext.createCGImage(scaled, from: scaled.extent) {
+        let blurred = scaled
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: 10)
+            .cropped(to: scaled.extent)
+        if let cgImage = ciContext.createCGImage(blurred, from: scaled.extent) {
             ambientFrame = UIImage(cgImage: cgImage)
         }
     }
