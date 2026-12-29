@@ -41,11 +41,14 @@ final class VideoPlayerPool {
     private var timeObserver: Any?
     private weak var observedPlayer: AVPlayer?
     private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
+    private var isSeekInFlight = false
+    private var pendingSeek: (time: Double, exact: Bool)?
 
     var currentTime: Double = 0
     var duration: Double = 0
     var isBuffering: Bool = true
     var hasFailed: Bool = false
+    var isScrubbing: Bool = false
 
     private let maxSlots = 3
 
@@ -101,6 +104,9 @@ final class VideoPlayerPool {
             duration = Double(item.durationMillis ?? 0) / 1000.0
             hasFailed = false
             isBuffering = true
+            isScrubbing = false
+            isSeekInFlight = false
+            pendingSeek = nil
         }
 
         activeID = item.id
@@ -149,21 +155,64 @@ final class VideoPlayerPool {
         }
     }
 
-    func seek(item: MediaItem, delta: Double) {
-        guard let slot = slots[item.id] else { return }
-        let target = max(0, min(duration > 0 ? duration : .greatestFiniteMagnitude, currentTime + delta))
-        let cm = CMTime(seconds: target, preferredTimescale: 600)
-        slot.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+    func beginScrubbing() {
+        isScrubbing = true
+    }
+
+    func updateScrub(toFraction fraction: Double) {
+        guard duration > 0 else { return }
+        let clamped = max(0, min(1, fraction))
+        let target = clamped * duration
         currentTime = target
+        enqueueSeek(to: target, exact: false)
+    }
+
+    func endScrubbing(atFraction fraction: Double) {
+        guard duration > 0 else {
+            isScrubbing = false
+            return
+        }
+        let clamped = max(0, min(1, fraction))
+        let target = clamped * duration
+        currentTime = target
+        isScrubbing = false
+        enqueueSeek(to: target, exact: true)
+    }
+
+    func seek(item: MediaItem, delta: Double) {
+        guard activeID == item.id || slots[item.id] != nil else { return }
+        let maxTime = duration > 0 ? duration : .greatestFiniteMagnitude
+        let target = max(0, min(maxTime, currentTime + delta))
+        currentTime = target
+        enqueueSeek(to: target, exact: true)
     }
 
     func seek(item: MediaItem, toFraction fraction: Double) {
-        guard let slot = slots[item.id], duration > 0 else { return }
-        let clamped = max(0, min(1, fraction))
-        let target = clamped * duration
-        let cm = CMTime(seconds: target, preferredTimescale: 600)
-        slot.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+        guard slots[item.id] != nil, duration > 0 else { return }
+        let target = max(0, min(1, fraction)) * duration
         currentTime = target
+        enqueueSeek(to: target, exact: true)
+    }
+
+    private func enqueueSeek(to seconds: Double, exact: Bool) {
+        guard let activeID, let slot = slots[activeID] else { return }
+        if isSeekInFlight {
+            pendingSeek = (seconds, exact)
+            return
+        }
+        isSeekInFlight = true
+        let cm = CMTime(seconds: seconds, preferredTimescale: 600)
+        let tolerance = exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
+        slot.player.seek(to: cm, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.isSeekInFlight = false
+                if let next = self.pendingSeek {
+                    self.pendingSeek = nil
+                    self.enqueueSeek(to: next.time, exact: next.exact)
+                }
+            }
+        }
     }
 
     func reset() {
@@ -176,6 +225,9 @@ final class VideoPlayerPool {
         duration = 0
         isBuffering = true
         hasFailed = false
+        isScrubbing = false
+        isSeekInFlight = false
+        pendingSeek = nil
     }
 
     private func evictInactive() {
@@ -302,7 +354,7 @@ final class VideoPlayerPool {
         let interval = CMTime(seconds: 0.1, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self, weak player] time in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.isScrubbing, !self.isSeekInFlight else { return }
                 let sec = time.seconds
                 if sec.isFinite { self.currentTime = sec }
                 if let total = player?.currentItem?.duration.seconds, total.isFinite, total > 0 {

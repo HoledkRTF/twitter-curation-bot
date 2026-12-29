@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import CurationCore
 
@@ -6,14 +7,18 @@ struct MediaSlideView: View {
     let pool: VideoPlayerPool
     let isPlaying: Bool
     @Binding var albumIndex: Int
+    var videoFillMode: Bool = false
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(white: 0.04).ignoresSafeArea()
 
             if item.type == .video {
-                PlayerLayerView(player: pool.player(for: item))
-                    .ignoresSafeArea()
+                PlayerLayerView(
+                    player: pool.player(for: item),
+                    videoGravity: videoFillMode ? .resizeAspectFill : .resizeAspect
+                )
+                .ignoresSafeArea()
 
                 if pool.isBuffering && !pool.hasFailed {
                     ProgressView()
@@ -34,50 +39,57 @@ struct MediaSlideView: View {
 
                 if !isPlaying && !pool.isBuffering && !pool.hasFailed {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 36))
+                        .font(.system(size: 30))
                         .foregroundStyle(.white)
                         .padding(20)
-                        .background(.black.opacity(0.55), in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(0.2), lineWidth: 1))
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 0.75))
                 }
             } else if item.isAlbum {
                 TabView(selection: $albumIndex) {
                     ForEach(Array(item.albumURLs.enumerated()), id: \.offset) { idx, photoURL in
-                        CachedAsyncImage(urlString: photoURL, size: "large", contentMode: .fit)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .tag(idx)
+                        CachedAsyncImage(
+                            urlString: photoURL,
+                            size: "large",
+                            contentMode: videoFillMode ? .fill : .fit
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .tag(idx)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .automatic))
                 .indexViewStyle(.page(backgroundDisplayMode: .interactive))
             } else {
-                CachedAsyncImage(urlString: item.url, size: "large", contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                CachedAsyncImage(
+                    urlString: item.url,
+                    size: "large",
+                    contentMode: videoFillMode ? .fill : .fit
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
-        }
-        .overlay(alignment: .topLeading) {
-            if let badge = metadataBadge {
-                Text(badge)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.black.opacity(0.6), in: Capsule())
-                    .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 1))
-                    .padding(.top, 56)
-                    .padding(.leading, 16)
-            }
-        }
-    }
 
-    private var metadataBadge: String? {
-        if item.type == .video {
-            let parts = [item.durationLabel, item.resolutionLabel].compactMap { $0 }
-            return parts.isEmpty ? nil : parts.joined(separator: " • ")
+            // Subtle edge scrims so chrome floats cleanly without opaque black boxes.
+            VStack {
+                LinearGradient(
+                    colors: [.black.opacity(0.6), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 110)
+
+                Spacer()
+
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.55), .black.opacity(0.88)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 220)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
         }
-        if item.isAlbum {
-            return "\(albumIndex + 1)/\(item.albumURLs.count)"
-        }
-        return nil
     }
 }

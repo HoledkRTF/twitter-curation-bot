@@ -13,20 +13,68 @@ struct SavedDetailViewer: View {
     @State private var isPlaying = true
     @State private var showCollectionsSheet = false
     @State private var confirmDelete = false
+    @State private var seekLabel: String?
+    @State private var seekAlignment: Alignment = .center
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
-                MediaSlideView(
-                    item: item.asMediaItem,
-                    pool: pool,
-                    isPlaying: isPlaying,
-                    albumIndex: $albumIndex
-                )
-                .onTapGesture {
-                    guard item.type == .video else { return }
-                    isPlaying.toggle()
+                Color(white: 0.04).ignoresSafeArea()
+
+                GeometryReader { geo in
+                    MediaSlideView(
+                        item: item.asMediaItem,
+                        pool: pool,
+                        isPlaying: isPlaying,
+                        albumIndex: $albumIndex,
+                        videoFillMode: settings.videoFillMode
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { location in
+                        guard item.type == .video else { return }
+                        if location.x < geo.size.width * 0.35 {
+                            pool.seek(item: item.asMediaItem, delta: -10)
+                            seekAlignment = .leading
+                            seekLabel = "« 10s"
+                        } else if location.x > geo.size.width * 0.65 {
+                            pool.seek(item: item.asMediaItem, delta: 10)
+                            seekAlignment = .trailing
+                            seekLabel = "10s »"
+                        } else {
+                            isPlaying.toggle()
+                        }
+                        if let active = seekLabel {
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(550))
+                                if seekLabel == active { seekLabel = nil }
+                            }
+                        }
+                    }
+                    .onTapGesture(count: 1) {
+                        guard item.type == .video else { return }
+                        isPlaying.toggle()
+                    }
+                }
+
+                if let seekLabel {
+                    Text(seekLabel)
+                        .font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: seekAlignment)
+                        .padding(.horizontal, 28)
+                        .allowsHitTesting(false)
+                }
+
+                if item.type == .video && pool.duration > 0 {
+                    VStack {
+                        Spacer()
+                        VideoScrubBar(pool: pool)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 16)
+                    }
                 }
             }
             .toolbarBackground(.visible, for: .navigationBar)
@@ -42,6 +90,17 @@ struct SavedDetailViewer: View {
                         } label: {
                             Image(systemName: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         }
+                    }
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            settings.videoFillMode.toggle()
+                        }
+                    } label: {
+                        Image(
+                            systemName: settings.videoFillMode
+                                ? "arrow.down.right.and.arrow.up.left"
+                                : "arrow.up.left.and.arrow.down.right"
+                        )
                     }
                     Button {
                         showCollectionsSheet = true

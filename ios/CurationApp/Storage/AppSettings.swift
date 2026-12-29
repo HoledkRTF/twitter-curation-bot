@@ -46,6 +46,7 @@ final class AppSettings {
         static let baseURL = "curation.baseURL"
         static let forceProxy = "curation.forceProxy"
         static let isMuted = "curation.isMuted"
+        static let videoFillMode = "curation.videoFillMode"
     }
 
     var baseURLString: String {
@@ -64,12 +65,17 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(isMuted, forKey: Keys.isMuted) }
     }
 
+    var videoFillMode: Bool {
+        didSet { UserDefaults.standard.set(videoFillMode, forKey: Keys.videoFillMode) }
+    }
+
     var configVersion: Int = 0
 
     init() {
         self.baseURLString = UserDefaults.standard.string(forKey: Keys.baseURL) ?? ""
         self.apiToken = KeychainStore.readToken()
         self.forceProxy = UserDefaults.standard.bool(forKey: Keys.forceProxy)
+        self.videoFillMode = UserDefaults.standard.bool(forKey: Keys.videoFillMode)
         if UserDefaults.standard.object(forKey: Keys.isMuted) != nil {
             self.isMuted = UserDefaults.standard.bool(forKey: Keys.isMuted)
         } else {

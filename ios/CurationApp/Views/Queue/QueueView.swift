@@ -15,11 +15,16 @@ struct QueueView: View {
     @State private var albumIndex = 0
     @State private var captionExpanded = false
     @State private var heartBurstID: UUID?
-    @State private var seekLabel: String?
+    @State private var seekIndicator: SeekIndicator?
+
+    private struct SeekIndicator: Equatable {
+        let label: String
+        let alignment: Alignment
+    }
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(white: 0.04).ignoresSafeArea()
 
             if settings.normalizedBaseURL == nil {
                 missingServerView
@@ -33,10 +38,6 @@ struct QueueView: View {
                 activeCard(current)
             } else {
                 emptyQueueView
-            }
-
-            if let undo = vm.undoState {
-                undoToast(undo)
             }
         }
         .task(id: settings.configVersion) {
@@ -84,57 +85,73 @@ struct QueueView: View {
     private func activeCard(_ item: MediaItem) -> some View {
         ZStack {
             GeometryReader { geo in
-                MediaSlideView(item: item, pool: pool, isPlaying: vm.isPlaying, albumIndex: $albumIndex)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { location in
-                        handleDoubleTap(location: location, width: geo.size.width, item: item)
-                    }
-                    .onTapGesture(count: 1) {
-                        guard item.type == .video else { return }
-                        vm.isPlaying.toggle()
-                    }
+                MediaSlideView(
+                    item: item,
+                    pool: pool,
+                    isPlaying: vm.isPlaying,
+                    albumIndex: $albumIndex,
+                    videoFillMode: settings.videoFillMode
+                )
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { location in
+                    handleDoubleTap(location: location, width: geo.size.width, item: item)
+                }
+                .onTapGesture(count: 1) {
+                    guard item.type == .video else { return }
+                    vm.isPlaying.toggle()
+                }
             }
-            .offset(x: dragOffset.width, y: dragOffset.height * 0.2)
-            .rotationEffect(.degrees(Double(dragOffset.width) * 0.04))
+            .offset(x: dragOffset.width, y: dragOffset.height * 0.15)
+            .rotationEffect(.degrees(Double(dragOffset.width) * 0.035))
             // Keep horizontal swipe free for album paging; drag-to-rate applies to single photo/video.
             .gesture(swipeGesture(for: item), including: item.isAlbum ? .none : .all)
 
             stampOverlays
 
-            if let seekLabel {
-                Text(seekLabel)
-                    .font(.subheadline.bold())
+            if let seekIndicator {
+                Text(seekIndicator.label)
+                    .font(.subheadline.bold().monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(.black.opacity(0.75), in: Capsule())
-                    .transition(.opacity)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.75))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: seekIndicator.alignment)
+                    .padding(.horizontal, 28)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    .allowsHitTesting(false)
             }
 
             if heartBurstID != nil {
                 Image(systemName: "heart.fill")
-                    .font(.system(size: 88))
+                    .font(.system(size: 84))
                     .foregroundStyle(.pink)
-                    .shadow(color: .pink.opacity(0.8), radius: 20)
+                    .shadow(color: .pink.opacity(0.75), radius: 22)
                     .transition(.scale.combined(with: .opacity))
+                    .allowsHitTesting(false)
             }
 
-            overlayControls(item)
+            overlayChrome(item)
         }
     }
 
     private func swipeGesture(for item: MediaItem) -> some Gesture {
-        DragGesture(minimumDistance: 16)
+        DragGesture(minimumDistance: 18)
             .onChanged { value in
+                guard !pool.isScrubbing else { return }
                 dragOffset = value.translation
             }
             .onEnded { value in
-                if value.translation.width > 100 {
+                guard !pool.isScrubbing else {
+                    dragOffset = .zero
+                    return
+                }
+                if value.translation.width > 105 {
                     commitAction(.like, on: item)
-                } else if value.translation.width < -100 {
+                } else if value.translation.width < -105 {
                     commitAction(.skip, on: item)
                 } else {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                         dragOffset = .zero
                     }
                 }
@@ -142,165 +159,265 @@ struct QueueView: View {
     }
 
     private var stampOverlays: some View {
-        let loveOpacity = min(1, max(0, (dragOffset.width - 24) / 90))
-        let skipOpacity = min(1, max(0, (-dragOffset.width - 24) / 90))
+        let loveOpacity = min(1, max(0, (dragOffset.width - 28) / 90))
+        let skipOpacity = min(1, max(0, (-dragOffset.width - 28) / 90))
         return ZStack {
             if loveOpacity > 0 {
                 Text("LOVE")
-                    .font(.title.weight(.black))
+                    .font(.title2.weight(.black))
                     .foregroundStyle(.green)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.green, lineWidth: 4))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.green, lineWidth: 3.5))
                     .rotationEffect(.degrees(12))
                     .opacity(loveOpacity)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(.top, 96)
+                    .padding(.top, 90)
                     .padding(.trailing, 28)
             }
             if skipOpacity > 0 {
                 Text("SKIP")
-                    .font(.title.weight(.black))
+                    .font(.title2.weight(.black))
                     .foregroundStyle(.red)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.red, lineWidth: 4))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.red, lineWidth: 3.5))
                     .rotationEffect(.degrees(-12))
                     .opacity(skipOpacity)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, 96)
+                    .padding(.top, 90)
                     .padding(.leading, 28)
             }
         }
         .allowsHitTesting(false)
     }
 
-    private func overlayControls(_ item: MediaItem) -> some View {
-        VStack {
-            HStack {
-                HStack(spacing: 4) {
+    private func overlayChrome(_ item: MediaItem) -> some View {
+        VStack(spacing: 0) {
+            // Single clean top bar
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
                     listChip("1")
                     listChip("2")
                 }
-                .padding(4)
-                .background(.black.opacity(0.6), in: Capsule())
+                .padding(3)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.6))
 
                 Spacer()
 
-                Button {
-                    settings.isMuted.toggle()
-                } label: {
-                    Image(systemName: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .foregroundStyle(settings.isMuted ? .red : .green)
-                        .padding(11)
-                        .background(.black.opacity(0.6), in: Circle())
+                if let chip = topMetaChip(for: item) {
+                    Text(chip)
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.6))
                 }
 
                 Button(action: openSettings) {
                     Image(systemName: "gearshape.fill")
+                        .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.9))
-                        .padding(11)
-                        .background(.black.opacity(0.6), in: Circle())
+                        .frame(width: 34, height: 34)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+
+            if let undo = vm.undoState {
+                topUndoToast(undo)
+                    .padding(.top, 8)
+            }
 
             Spacer()
 
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        if let tweetURL = URL(string: item.tweetURL) {
-                            Link(destination: tweetURL) {
-                                Label(item.authorHandle, systemImage: "arrow.up.right.square")
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(.cyan)
+            // Bottom zone: minimal left caption + right vertical action rail, then full-width scrubber
+            VStack(spacing: 10) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    captionArea(item)
+
+                    VStack(spacing: 12) {
+                        railButton(
+                            systemImage: "heart.fill",
+                            tint: .pink,
+                            size: 48
+                        ) {
+                            commitAction(.like, on: item)
+                        }
+
+                        railButton(
+                            systemImage: "xmark",
+                            tint: .white.opacity(0.92),
+                            size: 44
+                        ) {
+                            commitAction(.skip, on: item)
+                        }
+
+                        if item.type == .video {
+                            railButton(
+                                systemImage: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                tint: settings.isMuted ? .white.opacity(0.6) : .white,
+                                size: 40
+                            ) {
+                                settings.isMuted.toggle()
                             }
                         }
-                        Text("• \(vm.items.count) left")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+
+                        railButton(
+                            systemImage: settings.videoFillMode
+                                ? "arrow.down.right.and.arrow.up.left"
+                                : "arrow.up.left.and.arrow.down.right",
+                            tint: .white.opacity(0.85),
+                            size: 40
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                settings.videoFillMode.toggle()
+                            }
+                        }
+
+                        if let tweetURL = URL(string: item.tweetURL) {
+                            Link(destination: tweetURL) {
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.9))
+                                    .frame(width: 40, height: 40)
+                                    .background(.ultraThinMaterial, in: Circle())
+                                    .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
+                            }
+                        }
                     }
-                    Text(item.text.isEmpty ? "No caption" : item.text)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(captionExpanded ? nil : 2)
-                        .onTapGesture { captionExpanded.toggle() }
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 16))
 
                 if item.type == .video && pool.duration > 0 {
-                    videoScrubBar(item)
-                }
-
-                HStack(spacing: 18) {
-                    Button {
-                        commitAction(.skip, on: item)
-                    } label: {
-                        Label("Skip", systemImage: "xmark")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(.red.opacity(0.88), in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-
-                    Button {
-                        commitAction(.like, on: item)
-                    } label: {
-                        Label("Love", systemImage: "heart.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(.green.opacity(0.88), in: Capsule())
-                            .foregroundStyle(.white)
-                    }
+                    VideoScrubBar(pool: pool)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
         }
+    }
+
+    private func captionArea(_ item: MediaItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(item.authorHandle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text("• \(vm.items.count) left")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+
+            if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(item.text)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(captionExpanded ? 6 : 1)
+                    .shadow(color: .black.opacity(0.75), radius: 2, y: 1)
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            captionExpanded.toggle()
+                        }
+                    }
+            }
+        }
+        .padding(.vertical, captionExpanded ? 8 : 2)
+        .padding(.horizontal, captionExpanded ? 10 : 0)
+        .background(
+            captionExpanded
+                ? AnyShapeStyle(.ultraThinMaterial)
+                : AnyShapeStyle(.clear),
+            in: RoundedRectangle(cornerRadius: 12)
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func railButton(
+        systemImage: String,
+        tint: Color,
+        size: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: size * 0.4, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
     }
 
     private func listChip(_ num: String) -> some View {
-        Button("List \(num)") {
+        Button("L\(num)") {
             Task { await vm.switchList(to: num) }
         }
-        .font(.caption.bold())
-        .padding(.horizontal, 12)
+        .font(.caption.weight(.bold))
+        .padding(.horizontal, 11)
         .padding(.vertical, 6)
         .background(vm.activeList == num ? Color.white : Color.clear, in: Capsule())
-        .foregroundStyle(vm.activeList == num ? Color.black : Color.white.opacity(0.75))
+        .foregroundStyle(vm.activeList == num ? Color.black : Color.white.opacity(0.78))
     }
 
-    private func videoScrubBar(_ item: MediaItem) -> some View {
-        GeometryReader { geo in
-            let progress = min(1, max(0, pool.currentTime / max(0.01, pool.duration)))
-            ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.25)).frame(height: 4)
-                Capsule().fill(.green).frame(width: geo.size.width * progress, height: 4)
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { val in
-                        pool.seek(item: item, toFraction: val.location.x / max(1, geo.size.width))
-                    }
-            )
+    private func topMetaChip(for item: MediaItem) -> String? {
+        if item.type == .video {
+            return item.resolutionLabel
         }
-        .frame(height: 16)
+        if item.isAlbum {
+            return "\(albumIndex + 1)/\(item.albumURLs.count)"
+        }
+        return nil
+    }
+
+    private func topUndoToast(_ undo: QueueViewModel.UndoState) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: undo.action == .like ? "heart.fill" : "xmark")
+                .font(.caption.bold())
+                .foregroundStyle(undo.action == .like ? .pink : .white.opacity(0.8))
+
+            Text(undo.action == .like ? "Loved" : "Skipped")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                vm.undoLast()
+            } label: {
+                Text("Undo")
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.white, in: Capsule())
+                    .foregroundStyle(.black)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.7))
+        .fixedSize(horizontal: true, vertical: false)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: undo.id)
     }
 
     private func handleDoubleTap(location: CGPoint, width: CGFloat, item: MediaItem) {
-        if item.type == .video && location.x < width * 0.3 {
-            pool.seek(item: item, delta: -5)
-            flashSeek("-5s")
-        } else if item.type == .video && location.x > width * 0.7 {
-            pool.seek(item: item, delta: 5)
-            flashSeek("+5s")
+        if item.type == .video && location.x < width * 0.35 {
+            pool.seek(item: item, delta: -10)
+            flashSeek(label: "« 10s", alignment: .leading)
+        } else if item.type == .video && location.x > width * 0.65 {
+            pool.seek(item: item, delta: 10)
+            flashSeek(label: "10s »", alignment: .trailing)
         } else {
             commitAction(.like, on: item)
         }
@@ -309,11 +426,11 @@ struct QueueView: View {
     private func commitAction(_ action: SwipeAction, on item: MediaItem) {
         UIImpactFeedbackGenerator(style: action == .like ? .medium : .light).impactOccurred()
         if action == .like {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.62)) {
                 heartBurstID = UUID()
             }
             Task {
-                try? await Task.sleep(for: .milliseconds(450))
+                try? await Task.sleep(for: .milliseconds(420))
                 withAnimation { heartBurstID = nil }
             }
         }
@@ -321,11 +438,16 @@ struct QueueView: View {
         vm.perform(action, on: item)
     }
 
-    private func flashSeek(_ label: String) {
-        withAnimation { seekLabel = label }
+    private func flashSeek(label: String, alignment: Alignment) {
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        withAnimation(.easeOut(duration: 0.14)) {
+            seekIndicator = SeekIndicator(label: label, alignment: alignment)
+        }
         Task {
             try? await Task.sleep(for: .milliseconds(550))
-            withAnimation { seekLabel = nil }
+            withAnimation(.easeIn(duration: 0.18)) {
+                if seekIndicator?.label == label { seekIndicator = nil }
+            }
         }
     }
 
@@ -345,35 +467,14 @@ struct QueueView: View {
         vm.prefetchUpcoming(using: pool, settings: settings)
     }
 
-    private func undoToast(_ undo: QueueViewModel.UndoState) -> some View {
-        HStack(spacing: 12) {
-            Text(undo.action == .like ? "Loved clip" : "Skipped clip")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white.opacity(0.9))
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                vm.undoLast()
-            } label: {
-                Label("Undo", systemImage: "arrow.uturn.backward")
-                    .font(.caption.bold())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.white, in: Capsule())
-                    .foregroundStyle(.black)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .frame(maxHeight: .infinity, alignment: .bottom)
-        .padding(.bottom, 104)
-    }
-
     private var emptyQueueView: some View {
         VStack(spacing: 14) {
+            if let undo = vm.undoState {
+                topUndoToast(undo)
+            }
             Text("Queue All Cleared")
                 .font(.title2.bold())
-            Text("Run /scrape on Telegram or pull to refresh later.")
+            Text("Run /scrape on Telegram or refresh later.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button("Refresh") {

@@ -83,7 +83,7 @@ final class QueueViewModel {
         undoClearTask?.cancel()
         undoState = UndoState(item: item, action: action)
         undoClearTask = Task {
-            try? await Task.sleep(for: .seconds(4.5))
+            try? await Task.sleep(for: .seconds(3.0))
             if !Task.isCancelled {
                 undoState = nil
             }
