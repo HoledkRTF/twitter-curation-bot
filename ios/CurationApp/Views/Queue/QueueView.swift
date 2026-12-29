@@ -564,44 +564,99 @@ struct QueueView: View {
     }
 
     private var emptyQueueView: some View {
-        VStack(spacing: 14) {
-            if !vm.items.isEmpty {
-                filterPillRow
-                    .padding(.bottom, 8)
-            }
-            if let undo = vm.undoState {
-                topUndoToast(undo)
-            }
-            Text(vm.activeFilter == .all ? "Queue All Cleared" : "No \(vm.activeFilter.title) in Queue")
-                .font(.title2.bold())
-            Text(
-                vm.activeFilter == .all
-                    ? "Run /scrape on Telegram or refresh later."
-                    : "\(vm.items.count) other items are waiting under All."
-            )
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
+        let otherList = vm.activeList == "1" ? "2" : "1"
+        let otherListCount = vm.items.filter { ($0.sourceListNum ?? "1") == otherList }.count
 
-            if vm.activeFilter != .all && !vm.items.isEmpty {
-                Button("Show All") {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        vm.setFilter(.all)
-                    }
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    listChip("1")
+                    listChip("2")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.white)
-                .foregroundStyle(.black)
-            } else {
-                Button("Refresh") {
-                    Task { await vm.loadInitial() }
+                .padding(3)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.6))
+
+                Spacer()
+
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 34, height: 34)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.white)
-                .foregroundStyle(.black)
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+
+            if !vm.listItems.isEmpty {
+                filterPillRow
+                    .padding(.top, 8)
+            }
+
+            Spacer()
+
+            VStack(spacing: 14) {
+                if let undo = vm.undoState {
+                    topUndoToast(undo)
+                }
+
+                if vm.listItems.isEmpty && !vm.items.isEmpty {
+                    Text("No Items in List \(vm.activeList)")
+                        .font(.title2.bold())
+                    Text("Run /scrape on Telegram to pull from List \(vm.activeList), or switch to List \(otherList) (\(otherListCount) waiting).")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 12) {
+                        Button("Switch to L\(otherList)") {
+                            Task { await vm.switchList(to: otherList) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.white)
+                        .foregroundStyle(.black)
+
+                        Button("Refresh") {
+                            Task { await vm.loadInitial() }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                    }
+                } else if vm.activeFilter != .all && !vm.listItems.isEmpty {
+                    Text("No \(vm.activeFilter.title) in List \(vm.activeList)")
+                        .font(.title2.bold())
+                    Text("\(vm.listItems.count) other items are waiting under All.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Show All") {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            vm.setFilter(.all)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.white)
+                    .foregroundStyle(.black)
+                } else {
+                    Text("Queue All Cleared")
+                        .font(.title2.bold())
+                    Text("Run /scrape on Telegram or refresh later.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Refresh") {
+                        Task { await vm.loadInitial() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.white)
+                    .foregroundStyle(.black)
+                }
+            }
+            .padding()
+
+            Spacer()
         }
-        .padding()
     }
 
     private var missingServerView: some View {

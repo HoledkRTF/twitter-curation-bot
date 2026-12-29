@@ -20,14 +20,19 @@ final class QueueViewModel {
     var undoState: UndoState?
     var isPlaying = true
 
+    var listItems: [MediaItem] {
+        items.filter { ($0.sourceListNum ?? "1") == activeList }
+    }
+
     var filteredItems: [MediaItem] {
+        let scoped = listItems
         switch activeFilter {
         case .all:
-            return items
+            return scoped
         case .video:
-            return items.filter { $0.type == .video }
+            return scoped.filter { $0.type == .video }
         case .photo:
-            return items.filter { $0.type == .photo || $0.type == .album }
+            return scoped.filter { $0.type == .photo || $0.type == .album }
         }
     }
 
