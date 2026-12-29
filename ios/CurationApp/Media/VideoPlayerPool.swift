@@ -15,7 +15,7 @@ final class VideoPlayerPool {
         var usingProxy: Bool
         var statusObserver: NSKeyValueObservation?
         var endObserver: NSObjectProtocol?
-        var videoOutput: AVPlayerItemVideoOutput?
+        var asset: AVURLAsset?
 
         init(item: MediaItem, urlIndex: Int, usingProxy: Bool) {
             self.item = item
@@ -46,7 +46,8 @@ final class VideoPlayerPool {
     private var isSeekInFlight = false
     private var pendingSeek: (time: Double, exact: Bool)?
     private var lastAmbientSampleTime: CFTimeInterval = 0
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private var ambientTask: Task<Void, Never>?
+    private nonisolated static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
     var currentTime: Double = 0
     var duration: Double = 0
@@ -112,6 +113,8 @@ final class VideoPlayerPool {
             isScrubbing = false
             isSeekInFlight = false
             pendingSeek = nil
+            ambientTask?.cancel()
+            ambientTask = nil
             ambientFrame = nil
             lastAmbientSampleTime = 0
         }
@@ -138,6 +141,9 @@ final class VideoPlayerPool {
             }
         }
         attachTimeObserver(to: slot.player)
+        if ambientFrame == nil {
+            refreshAmbientFrame(for: item, at: CMTime(seconds: max(0.2, currentTime), preferredTimescale: 600), force: true)
+        }
 
         if playing {
             slot.player.play()
@@ -218,7 +224,7 @@ final class VideoPlayerPool {
                     self.pendingSeek = nil
                     self.enqueueSeek(to: next.time, exact: next.exact)
                 } else {
-                    self.sampleAmbientFrameIfNeeded(at: cm, force: true)
+                    self.refreshAmbientFrameForActive(at: cm, force: true)
                 }
             }
         }
@@ -237,6 +243,8 @@ final class VideoPlayerPool {
         isScrubbing = false
         isSeekInFlight = false
         pendingSeek = nil
+        ambientTask?.cancel()
+        ambientTask = nil
         ambientFrame = nil
         lastAmbientSampleTime = 0
     }
@@ -298,13 +306,9 @@ final class VideoPlayerPool {
         }
 
         let asset = AVURLAsset(url: resolvedURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        slot.asset = asset
         let playerItem = AVPlayerItem(asset: asset)
         playerItem.preferredForwardBufferDuration = 4.0
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-        ])
-        playerItem.add(output)
-        slot.videoOutput = output
         slot.player.replaceCurrentItem(with: playerItem)
 
         slot.statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self, weak slot] observed, _ in
@@ -317,7 +321,7 @@ final class VideoPlayerPool {
                         self.hasFailed = false
                         let sec = observed.duration.seconds
                         if sec.isFinite && sec > 0 { self.duration = sec }
-                        self.sampleAmbientFrameIfNeeded(at: observed.currentTime(), force: true)
+                        self.refreshAmbientFrame(for: item, at: observed.currentTime(), force: self.ambientFrame == nil)
                     }
                 case .failed:
                     self.handleFailure(item: item, slot: slot, baseURL: baseURL, apiToken: apiToken)
@@ -377,33 +381,49 @@ final class VideoPlayerPool {
                 if let total = player?.currentItem?.duration.seconds, total.isFinite, total > 0 {
                     self.duration = total
                 }
-                self.sampleAmbientFrameIfNeeded(at: time)
+                self.refreshAmbientFrameForActive(at: time, force: false)
             }
         }
     }
 
-    private func sampleAmbientFrameIfNeeded(at time: CMTime, force: Bool = false) {
+    private func refreshAmbientFrameForActive(at time: CMTime, force: Bool) {
+        guard let activeID, let item = slots[activeID]?.item else { return }
+        refreshAmbientFrame(for: item, at: time, force: force)
+    }
+
+    private func refreshAmbientFrame(for item: MediaItem, at time: CMTime, force: Bool) {
         let now = CACurrentMediaTime()
-        if !force && ambientFrame != nil && (now - lastAmbientSampleTime) < 0.5 { return }
-        guard let activeID,
-              let output = slots[activeID]?.videoOutput
-        else { return }
-        let hostTime = output.itemTime(forHostTime: now)
-        let targetTime = (force || !hostTime.isValid) ? time : hostTime
-        guard let buffer = output.copyPixelBuffer(forItemTime: targetTime, itemTimeForDisplay: nil) else {
-            return
-        }
+        if !force && ambientFrame != nil && (now - lastAmbientSampleTime) < 3.0 { return }
+        if !force && ambientTask != nil { return }
+        guard let asset = slots[item.id]?.asset else { return }
         lastAmbientSampleTime = now
-        let ciImage = CIImage(cvPixelBuffer: buffer)
-        let extent = ciImage.extent
-        let scale = min(1.0, 96.0 / max(1.0, max(extent.width, extent.height)))
-        let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let blurred = scaled
-            .clampedToExtent()
-            .applyingGaussianBlur(sigma: 10)
-            .cropped(to: scaled.extent)
-        if let cgImage = ciContext.createCGImage(blurred, from: scaled.extent) {
-            ambientFrame = UIImage(cgImage: cgImage)
+        let targetSeconds = time.seconds.isFinite && time.seconds >= 0 ? time.seconds : 0.2
+        let targetTime = CMTime(seconds: targetSeconds, preferredTimescale: 600)
+        ambientTask?.cancel()
+        ambientTask = Task.detached(priority: .utility) { [weak self] in
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 120, height: 120)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 2.0, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 2.0, preferredTimescale: 600)
+            guard let (cgImage, _) = try? await generator.image(at: targetTime),
+                  !Task.isCancelled
+            else {
+                await MainActor.run { self?.ambientTask = nil }
+                return
+            }
+            let ciImage = CIImage(cgImage: cgImage)
+            let blurred = ciImage
+                .clampedToExtent()
+                .applyingGaussianBlur(sigma: 10)
+                .cropped(to: ciImage.extent)
+            let rendered = Self.sharedCIContext.createCGImage(blurred, from: ciImage.extent).map(UIImage.init(cgImage:))
+            await MainActor.run {
+                guard let self else { return }
+                self.ambientTask = nil
+                guard self.activeID == item.id, let rendered else { return }
+                self.ambientFrame = rendered
+            }
         }
     }
 

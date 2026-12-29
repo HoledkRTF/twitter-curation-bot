@@ -109,9 +109,9 @@ struct MediaSlideView: View {
                             Image(uiImage: frame)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
-                                .saturation(1.35)
-                                .opacity(0.88)
-                                .animation(.easeInOut(duration: 0.35), value: frame)
+                                .saturation(1.45)
+                                .opacity(0.95)
+                                .animation(.easeInOut(duration: 0.45), value: frame)
                         }
                     } else {
                         let bgURL = item.isAlbum
