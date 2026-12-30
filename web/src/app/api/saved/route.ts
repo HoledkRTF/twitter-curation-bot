@@ -51,8 +51,19 @@ export async function DELETE(req: NextRequest) {
   if (authError) return authError;
 
   try {
-    const tweetUrl = new URL(req.url).searchParams.get('tweetUrl') || '';
-    if (!tweetUrl) {
+    const tweetUrls: string[] = [];
+    const queryUrl = new URL(req.url).searchParams.get('tweetUrl') || '';
+    if (queryUrl) tweetUrls.push(queryUrl);
+    if (req.headers.get('content-type')?.includes('application/json')) {
+      const body = await req.json().catch(() => ({}));
+      if (Array.isArray(body?.tweetUrls)) {
+        for (const url of body.tweetUrls) {
+          if (typeof url === 'string' && url) tweetUrls.push(url);
+        }
+      }
+    }
+    const uniqueUrls = Array.from(new Set(tweetUrls));
+    if (uniqueUrls.length === 0) {
       return NextResponse.json({ error: 'Missing tweetUrl' }, { status: 400 });
     }
 
@@ -64,7 +75,10 @@ export async function DELETE(req: NextRequest) {
 
     const saved = (savedRec?.value as unknown as SavedItem[]) || [];
     const collections = (colRec?.value as unknown as MediaCollection[]) || [];
-    const updated = removeSavedItem(saved, collections, tweetUrl);
+    let updated = { saved, collections };
+    for (const url of uniqueUrls) {
+      updated = removeSavedItem(updated.saved, updated.collections, url);
+    }
 
     await Promise.all([
       store.setRecord({ key: 'saved_likes', value: updated.saved as any }),

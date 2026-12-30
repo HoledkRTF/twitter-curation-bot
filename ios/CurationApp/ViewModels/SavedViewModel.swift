@@ -80,6 +80,34 @@ final class SavedViewModel {
         }
     }
 
+    func deleteSaved(_ batch: [SavedItem]) async {
+        guard let client, !batch.isEmpty else { return }
+        let urls = batch.map(\.tweetURL)
+        let urlSet = Set(urls)
+        items.removeAll { urlSet.contains($0.tweetURL) }
+        totalCount = max(0, totalCount - batch.count)
+        do {
+            try await client.deleteSaved(tweetURLs: urls)
+            collections = try await client.fetchCollections()
+        } catch {
+            errorMessage = error.localizedDescription
+            await reload()
+        }
+    }
+
+    func addToCollection(collectionId: String, tweetURLs: [String]) async {
+        guard let client, !tweetURLs.isEmpty else { return }
+        do {
+            collections = try await client.updateCollection(
+                id: collectionId,
+                tweetURLs: tweetURLs,
+                included: true
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func createCollection(name: String) async {
         guard let client, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         do {

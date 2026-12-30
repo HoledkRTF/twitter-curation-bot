@@ -16,6 +16,8 @@ struct QueueView: View {
     @State private var captionExpanded = false
     @State private var heartBurstID: UUID?
     @State private var seekIndicator: SeekIndicator?
+    @State private var isDismissing = false
+    @State private var showDashboard = false
 
     private struct SeekIndicator: Equatable {
         let label: String
@@ -89,34 +91,83 @@ struct QueueView: View {
         } message: {
             Text(vm.actionError ?? "")
         }
+        .sheet(isPresented: $showDashboard) {
+            StatsDashboardView(vm: vm)
+                .environment(settings)
+        }
     }
 
     @ViewBuilder
     private func activeCard(_ item: MediaItem) -> some View {
         ZStack {
+            if let next = vm.filteredItems.dropFirst().first {
+                peekCard(next)
+            }
+
             GeometryReader { geo in
-                MediaSlideView(
-                    item: item,
-                    pool: pool,
-                    isPlaying: vm.isPlaying,
-                    albumIndex: $albumIndex,
-                    videoFillMode: settings.videoFillMode
-                )
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) { location in
-                    handleDoubleTap(location: location, width: geo.size.width, item: item)
+                ZStack {
+                    MediaSlideView(
+                        item: item,
+                        pool: pool,
+                        isPlaying: vm.isPlaying,
+                        albumIndex: $albumIndex,
+                        videoFillMode: settings.videoFillMode
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { location in
+                        handleDoubleTap(location: location, width: geo.size.width, item: item)
+                    }
+                    .onTapGesture(count: 1) {
+                        guard item.type == .video else { return }
+                        vm.isPlaying.toggle()
+                    }
+                    .onLongPressGesture(
+                        minimumDuration: 0.35,
+                        maximumDistance: 30,
+                        perform: {
+                            guard item.type == .video, !isDismissing else { return }
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            pool.beginHoldBoost()
+                        },
+                        onPressingChanged: { pressing in
+                            if !pressing {
+                                pool.endHoldBoost(playing: vm.isPlaying)
+                            }
+                        }
+                    )
+
+                    stampOverlays
+
+                    if pool.isHoldingBoost {
+                        HStack(spacing: 6) {
+                            Image(systemName: "forward.fill")
+                            Text("2×")
+                        }
+                        .font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.75))
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    }
+
+                    if heartBurstID != nil {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 84))
+                            .foregroundStyle(.pink)
+                            .shadow(color: .pink.opacity(0.75), radius: 22)
+                            .transition(.scale.combined(with: .opacity))
+                            .allowsHitTesting(false)
+                    }
                 }
-                .onTapGesture(count: 1) {
-                    guard item.type == .video else { return }
-                    vm.isPlaying.toggle()
-                }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
             .offset(x: dragOffset.width, y: dragOffset.height * 0.15)
             .rotationEffect(.degrees(Double(dragOffset.width) * 0.035))
             // Keep horizontal swipe free for album paging; drag-to-rate applies to single photo/video.
             .gesture(swipeGesture(for: item), including: item.isAlbum ? .none : .all)
-
-            stampOverlays
 
             if let seekIndicator {
                 Text(seekIndicator.label)
@@ -132,30 +183,69 @@ struct QueueView: View {
                     .allowsHitTesting(false)
             }
 
-            if heartBurstID != nil {
-                Image(systemName: "heart.fill")
-                    .font(.system(size: 84))
-                    .foregroundStyle(.pink)
-                    .shadow(color: .pink.opacity(0.75), radius: 22)
-                    .transition(.scale.combined(with: .opacity))
-                    .allowsHitTesting(false)
-            }
-
             overlayChrome(item)
+
+            if let undo = vm.undoState {
+                topUndoToast(undo)
+                    .padding(.top, 86)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .zIndex(4)
+            }
         }
+        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: vm.undoState?.id)
+    }
+
+    private var peekProgress: CGFloat {
+        min(1, max(0, abs(dragOffset.width) / 260))
+    }
+
+    @ViewBuilder
+    private func peekCard(_ next: MediaItem) -> some View {
+        GeometryReader { geo in
+            ZStack {
+                Color(white: 0.06)
+                if next.type == .video {
+                    if let thumb = next.thumbnailURL, !thumb.isEmpty {
+                        CachedAsyncImage(urlString: thumb, size: "medium", contentMode: .fill)
+                    } else {
+                        Image(systemName: "play.circle.fill")
+                            .font(.largeTitle)
+                            .foregroundStyle(.white.opacity(0.3))
+                    }
+                } else {
+                    CachedAsyncImage(
+                        urlString: next.isAlbum ? (next.albumURLs.first ?? next.url) : next.url,
+                        size: "medium",
+                        contentMode: .fill
+                    )
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .scaleEffect(0.93 + 0.07 * peekProgress)
+        .offset(y: 22 * (1 - peekProgress))
+        .opacity(0.72 + 0.28 * peekProgress)
+        .allowsHitTesting(false)
     }
 
     private func swipeGesture(for item: MediaItem) -> some Gesture {
         DragGesture(minimumDistance: 18)
             .onChanged { value in
-                guard !pool.isScrubbing else { return }
+                guard !pool.isScrubbing, !isDismissing else { return }
                 dragOffset = value.translation
             }
             .onEnded { value in
                 guard !pool.isScrubbing else {
-                    dragOffset = .zero
+                    if !isDismissing {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            dragOffset = .zero
+                        }
+                    }
                     return
                 }
+                guard !isDismissing else { return }
                 if value.translation.width > 105 {
                     commitAction(.like, on: item)
                 } else if value.translation.width < -105 {
@@ -226,22 +316,11 @@ struct QueueView: View {
                         .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.6))
                 }
 
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
-                }
+                topBarButton("chart.bar.fill") { showDashboard = true }
+                topBarButton("gearshape.fill") { openSettings() }
             }
             .padding(.horizontal, 14)
             .padding(.top, 6)
-
-            if let undo = vm.undoState {
-                topUndoToast(undo)
-                    .padding(.top, 8)
-            }
 
             filterPillRow
                 .padding(.top, 8)
@@ -284,6 +363,7 @@ struct QueueView: View {
                             }
 
                             if item.type == .video {
+                                speedMenu(size: 40)
                                 railButton(
                                     systemImage: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                                     tint: settings.isMuted ? .white.opacity(0.6) : .white,
@@ -372,6 +452,7 @@ struct QueueView: View {
             }
 
             if item.type == .video {
+                speedMenu(size: 42)
                 railButton(
                     systemImage: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                     tint: settings.isMuted ? .white.opacity(0.6) : .white,
@@ -461,6 +542,43 @@ struct QueueView: View {
         .buttonStyle(.plain)
     }
 
+    private func topBarButton(_ systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.9))
+                .frame(width: 34, height: 34)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
+        }
+    }
+
+    private func speedMenu(size: CGFloat) -> some View {
+        Menu {
+            ForEach(PlaybackSpeed.supportedRates, id: \.self) { rate in
+                Button {
+                    pool.setPlaybackRate(rate, playing: vm.isPlaying)
+                } label: {
+                    if pool.playbackRate == rate {
+                        Label(PlaybackSpeed.label(rate), systemImage: "checkmark")
+                    } else {
+                        Text(PlaybackSpeed.label(rate))
+                    }
+                }
+            }
+        } label: {
+            Text(PlaybackSpeed.label(pool.playbackRate))
+                .font(.system(size: size * 0.32, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+
     private func listChip(_ num: String) -> some View {
         Button("L\(num)") {
             Task { await vm.switchList(to: num) }
@@ -530,6 +648,8 @@ struct QueueView: View {
     }
 
     private func commitAction(_ action: SwipeAction, on item: MediaItem) {
+        guard !isDismissing else { return }
+        isDismissing = true
         UIImpactFeedbackGenerator(style: action == .like ? .medium : .light).impactOccurred()
         if action == .like {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.62)) {
@@ -540,8 +660,26 @@ struct QueueView: View {
                 withAnimation { heartBurstID = nil }
             }
         }
-        dragOffset = .zero
-        vm.perform(action, on: item)
+        let direction: CGFloat = action == .like ? 1 : -1
+        let flyDistance = UIScreen.main.bounds.width * 1.35 + abs(dragOffset.width)
+        let target = CGSize(
+            width: direction * flyDistance,
+            height: dragOffset.height + direction * 40
+        )
+        withAnimation(.easeOut(duration: 0.28)) {
+            dragOffset = target
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                dragOffset = .zero
+                vm.perform(action, on: item)
+                isDismissing = false
+            }
+        }
     }
 
     private func flashSeek(label: String, alignment: Alignment) {
@@ -589,14 +727,8 @@ struct QueueView: View {
 
                 Spacer()
 
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 0.6))
-                }
+                topBarButton("chart.bar.fill") { showDashboard = true }
+                topBarButton("gearshape.fill") { openSettings() }
             }
             .padding(.horizontal, 14)
             .padding(.top, 6)

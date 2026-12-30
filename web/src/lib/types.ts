@@ -5,6 +5,7 @@ export interface MediaItem {
   type: 'video' | 'photo' | 'album';
   url: string;
   urls?: string[];
+  thumbnail_url?: string;
   width?: number;
   height?: number;
   duration_millis?: number;

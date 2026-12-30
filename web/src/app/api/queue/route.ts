@@ -14,6 +14,7 @@ function sanitizeMediaItem(raw: any): MediaItem {
     type: raw.type === 'video' || raw.type === 'album' ? raw.type : 'photo',
     url: String(raw.url || ''),
     urls: Array.isArray(raw.urls) ? raw.urls.map(String) : undefined,
+    thumbnail_url: raw.thumbnail_url ? String(raw.thumbnail_url) : undefined,
     width: typeof raw.width === 'number' ? raw.width : undefined,
     height: typeof raw.height === 'number' ? raw.height : undefined,
     duration_millis: typeof raw.duration_millis === 'number' ? raw.duration_millis : undefined,
@@ -33,16 +34,23 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const limit = parseInt(searchParams.get('limit') || '30', 10);
     const offset = parseInt(searchParams.get('offset') || '0', 10);
+    const listParam = searchParams.get('list');
+    const listFilter = listParam === '1' || listParam === '2' ? listParam : null;
+    const applyListFilter = (items: MediaItem[]) =>
+      listFilter
+        ? items.filter(item => (item.source_list_num || '1') === listFilter)
+        : items;
 
     const cached = getCachedQueue<any>();
     if (cached) {
-      const paged = cached.queue.slice(offset, offset + limit);
+      const scoped = applyListFilter(cached.queue);
+      const paged = scoped.slice(offset, offset + limit);
       return NextResponse.json(
         {
           ...cached,
           queue: paged,
-          totalCount: cached.queue.length,
-          hasMore: offset + limit < cached.queue.length,
+          totalCount: scoped.length,
+          hasMore: offset + limit < scoped.length,
           fromCache: true,
         },
         {
@@ -88,14 +96,15 @@ export async function GET(req: NextRequest) {
 
     setCachedQueue(cachePayload);
 
-    const paged = filteredQueue.slice(offset, offset + limit);
+    const scopedQueue = applyListFilter(filteredQueue);
+    const paged = scopedQueue.slice(offset, offset + limit);
 
     return NextResponse.json(
       {
         ...cachePayload,
         queue: paged,
-        totalCount: filteredQueue.length,
-        hasMore: offset + limit < filteredQueue.length,
+        totalCount: scopedQueue.length,
+        hasMore: offset + limit < scopedQueue.length,
         fromCache: false,
       },
       {

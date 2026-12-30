@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CurationCore
 
 struct SavedDetailViewer: View {
@@ -15,6 +16,15 @@ struct SavedDetailViewer: View {
     @State private var confirmDelete = false
     @State private var seekLabel: String?
     @State private var seekAlignment: Alignment = .center
+    @State private var isExporting = false
+    @State private var exportNotice: String?
+    @State private var exportError: String?
+    @State private var sharePayload: SharePayload?
+
+    private struct SharePayload: Identifiable {
+        let id = UUID()
+        let fileURL: URL
+    }
 
     var body: some View {
         NavigationStack {
@@ -54,6 +64,20 @@ struct SavedDetailViewer: View {
                         guard item.type == .video else { return }
                         isPlaying.toggle()
                     }
+                    .onLongPressGesture(
+                        minimumDuration: 0.35,
+                        maximumDistance: 30,
+                        perform: {
+                            guard item.type == .video else { return }
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            pool.beginHoldBoost()
+                        },
+                        onPressingChanged: { pressing in
+                            if !pressing {
+                                pool.endHoldBoost(playing: isPlaying)
+                            }
+                        }
+                    )
                 }
 
                 if let seekLabel {
@@ -68,12 +92,35 @@ struct SavedDetailViewer: View {
                         .allowsHitTesting(false)
                 }
 
-                if item.type == .video && pool.duration > 0 {
+                if pool.isHoldingBoost {
+                    HStack(spacing: 6) {
+                        Image(systemName: "forward.fill")
+                        Text("2×")
+                    }
+                    .font(.subheadline.bold().monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.75))
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+
+                if item.type == .video {
                     VStack {
                         Spacer()
-                        VideoScrubBar(pool: pool)
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 16)
+                        VStack(spacing: 8) {
+                            HStack {
+                                Spacer()
+                                detailSpeedMenu
+                            }
+                            if pool.duration > 0 {
+                                VideoScrubBar(pool: pool)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 16)
                     }
                 }
             }
@@ -102,6 +149,22 @@ struct SavedDetailViewer: View {
                                 : "arrow.up.left.and.arrow.down.right"
                         )
                     }
+                    Button {
+                        Task { await saveToPhotos() }
+                    } label: {
+                        if isExporting {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+                    }
+                    .disabled(isExporting)
+                    Button {
+                        Task { await shareMedia() }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .disabled(isExporting)
                     Button {
                         showCollectionsSheet = true
                     } label: {
@@ -147,7 +210,90 @@ struct SavedDetailViewer: View {
             .sheet(isPresented: $showCollectionsSheet) {
                 collectionPickerSheet
             }
+            .sheet(item: $sharePayload) { payload in
+                ShareSheet(items: [payload.fileURL])
+            }
+            .alert("Saved to Photos", isPresented: Binding(
+                get: { exportNotice != nil },
+                set: { if !$0 { exportNotice = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(exportNotice ?? "")
+            }
+            .alert("Export Error", isPresented: Binding(
+                get: { exportError != nil },
+                set: { if !$0 { exportError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(exportError ?? "")
+            }
         }
+    }
+
+    @MainActor
+    private func saveToPhotos() async {
+        guard !isExporting else { return }
+        isExporting = true
+        defer { isExporting = false }
+        do {
+            try await MediaExporter.saveToPhotos(
+                item: item,
+                albumIndex: albumIndex,
+                baseURL: settings.normalizedBaseURL,
+                apiToken: settings.apiToken,
+                forceProxy: settings.forceProxy
+            )
+            exportNotice = "Saved to Photos."
+        } catch {
+            exportError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func shareMedia() async {
+        guard !isExporting else { return }
+        isExporting = true
+        defer { isExporting = false }
+        do {
+            let fileURL = try await MediaExporter.exportTempFile(
+                item: item,
+                albumIndex: albumIndex,
+                baseURL: settings.normalizedBaseURL,
+                apiToken: settings.apiToken,
+                forceProxy: settings.forceProxy
+            )
+            sharePayload = SharePayload(fileURL: fileURL)
+        } catch {
+            exportError = error.localizedDescription
+        }
+    }
+
+    private var detailSpeedMenu: some View {
+        Menu {
+            ForEach(PlaybackSpeed.supportedRates, id: \.self) { rate in
+                Button {
+                    pool.setPlaybackRate(rate, playing: isPlaying)
+                } label: {
+                    if pool.playbackRate == rate {
+                        Label(PlaybackSpeed.label(rate), systemImage: "checkmark")
+                    } else {
+                        Text(PlaybackSpeed.label(rate))
+                    }
+                }
+            }
+        } label: {
+            Text(PlaybackSpeed.label(pool.playbackRate))
+                .font(.caption.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 0.6))
+        }
+        .buttonStyle(.plain)
     }
 
     private var collectionPickerSheet: some View {

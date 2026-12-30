@@ -22,6 +22,10 @@ final class QueueViewModel {
     var lastSyncedAt: Date?
     var isScraping = false
     var scrapeMessage: String?
+    var stats = BotStats()
+    var listCounts: [String: Int] = [:]
+    var lastScrapeRequest: ScrapeRequest?
+    var isRefreshingDashboard = false
 
     var listItems: [MediaItem] {
         items.filter { ($0.sourceListNum ?? "1") == activeList }
@@ -56,6 +60,7 @@ final class QueueViewModel {
     private var hasMore = false
     private var nextOffset = 0
     private var isLoadingMore = false
+    private var hasSyncedActiveList = false
 
     func configure(client: APIClient?) {
         configuredClient = client
@@ -79,9 +84,15 @@ final class QueueViewModel {
         isLoading = true
         errorMessage = nil
         do {
-            let res = try await client.fetchQueue(limit: 40, offset: 0)
+            let requestedList: String? = hasSyncedActiveList ? activeList : nil
+            var res = try await client.fetchQueue(limit: 40, offset: 0, listNum: requestedList)
+            if !hasSyncedActiveList {
+                hasSyncedActiveList = true
+                activeList = res.activeList
+                res = try await client.fetchQueue(limit: 40, offset: 0, listNum: activeList)
+            }
             items = res.queue
-            activeList = res.activeList
+            stats = res.stats
             hasMore = res.hasMore
             nextOffset = res.queue.count
             lastSyncedAt = Date()
@@ -96,11 +107,14 @@ final class QueueViewModel {
         if !force, let last = lastSyncedAt, Date().timeIntervalSince(last) < 15 { return }
         if let actionQueue, await actionQueue.pendingCount > 0 { return }
 
+        let listAtStart = activeList
         do {
-            let res = try await client.fetchQueue(limit: 60, offset: 0)
+            let res = try await client.fetchQueue(limit: 60, offset: 0, listNum: listAtStart)
             // Re-check pending actions after network hop so we never resurrect an optimistic swipe.
             if let actionQueue, await actionQueue.pendingCount > 0 { return }
+            guard activeList == listAtStart else { return }
             items = res.queue
+            stats = res.stats
             hasMore = res.hasMore
             nextOffset = res.queue.count
             lastSyncedAt = Date()
@@ -125,8 +139,12 @@ final class QueueViewModel {
 
         do {
             let initial = try await client.requestScrape(listNum: listNum, targetCount: 30)
-            if let msg = initial.request?.message, !msg.isEmpty {
-                scrapeMessage = msg
+            listCounts = initial.listCounts
+            if let req = initial.request {
+                lastScrapeRequest = req
+                if let msg = req.message, !msg.isEmpty {
+                    scrapeMessage = msg
+                }
             }
             scrapePollTask = Task { [weak self] in
                 guard let self else { return }
@@ -137,9 +155,12 @@ final class QueueViewModel {
                           let req = statusRes.request,
                           req.listNum == listNum
                     else { continue }
+                    self.listCounts = statusRes.listCounts
+                    self.lastScrapeRequest = req
                     self.scrapeMessage = req.message
                     if req.status == "done" {
                         await self.loadInitial()
+                        await self.refreshDashboard()
                         self.isScraping = false
                         return
                     }
@@ -157,11 +178,33 @@ final class QueueViewModel {
         }
     }
 
+    func refreshDashboard() async {
+        guard let client = configuredClient else { return }
+        isRefreshingDashboard = true
+        defer { isRefreshingDashboard = false }
+        do {
+            let status = try await client.fetchScrapeStatus()
+            listCounts = status.listCounts
+            if let req = status.request {
+                lastScrapeRequest = req
+            }
+            let res = try await client.fetchQueue(limit: 1, offset: 0, listNum: activeList)
+            stats = res.stats
+        } catch {
+            // Keep last known dashboard values on transient failure.
+        }
+    }
+
     func loadMoreIfNeeded() async {
-        guard hasMore, !isLoadingMore, items.count <= 10, let client = configuredClient else { return }
+        guard hasMore, !isLoadingMore, listItems.count <= 10, let client = configuredClient else { return }
+        let listAtStart = activeList
         isLoadingMore = true
         do {
-            let res = try await client.fetchQueue(limit: 40, offset: nextOffset)
+            let res = try await client.fetchQueue(limit: 40, offset: nextOffset, listNum: listAtStart)
+            guard activeList == listAtStart else {
+                isLoadingMore = false
+                return
+            }
             let existing = Set(items.map(\.tweetURL))
             let fresh = res.queue.filter { !existing.contains($0.tweetURL) }
             items.append(contentsOf: fresh)
@@ -208,9 +251,11 @@ final class QueueViewModel {
         guard target != activeList, let client = configuredClient else { return }
         activeList = target
         scrapeMessage = nil
+        hasMore = false
+        nextOffset = 0
         do {
             try await client.switchList(target)
-            await refreshInBackground(force: true)
+            await loadInitial()
             autoScrapeIfEmpty()
         } catch {
             actionError = error.localizedDescription

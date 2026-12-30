@@ -28,6 +28,7 @@ public struct MediaItem: Codable, Identifiable, Hashable, Sendable {
     public let type: MediaType
     public let url: String
     public let urls: [String]?
+    public let thumbnailURL: String?
     public let width: Int?
     public let height: Int?
     public let durationMillis: Int?
@@ -43,6 +44,7 @@ public struct MediaItem: Codable, Identifiable, Hashable, Sendable {
         case type
         case url
         case urls
+        case thumbnailURL = "thumbnail_url"
         case width
         case height
         case durationMillis = "duration_millis"
@@ -57,6 +59,7 @@ public struct MediaItem: Codable, Identifiable, Hashable, Sendable {
         type: MediaType,
         url: String,
         urls: [String]? = nil,
+        thumbnailURL: String? = nil,
         width: Int? = nil,
         height: Int? = nil,
         durationMillis: Int? = nil,
@@ -69,6 +72,7 @@ public struct MediaItem: Codable, Identifiable, Hashable, Sendable {
         self.type = type
         self.url = url
         self.urls = urls
+        self.thumbnailURL = thumbnailURL
         self.width = width
         self.height = height
         self.durationMillis = durationMillis
@@ -120,6 +124,7 @@ public struct SavedItem: Codable, Identifiable, Hashable, Sendable {
     public let type: MediaType
     public let url: String
     public let urls: [String]?
+    public let thumbnailURL: String?
     public let width: Int?
     public let height: Int?
     public let durationMillis: Int?
@@ -136,6 +141,7 @@ public struct SavedItem: Codable, Identifiable, Hashable, Sendable {
         case type
         case url
         case urls
+        case thumbnailURL = "thumbnail_url"
         case width
         case height
         case durationMillis = "duration_millis"
@@ -152,6 +158,7 @@ public struct SavedItem: Codable, Identifiable, Hashable, Sendable {
             type: type,
             url: url,
             urls: urls,
+            thumbnailURL: thumbnailURL,
             width: width,
             height: height,
             durationMillis: durationMillis,
@@ -178,6 +185,11 @@ public struct MediaCollection: Codable, Identifiable, Hashable, Sendable {
 public struct BotStats: Codable, Hashable, Sendable {
     public let loved: Int
     public let skipped: Int
+
+    public init(loved: Int = 0, skipped: Int = 0) {
+        self.loved = loved
+        self.skipped = skipped
+    }
 }
 
 public struct QueueResponse: Codable, Sendable {

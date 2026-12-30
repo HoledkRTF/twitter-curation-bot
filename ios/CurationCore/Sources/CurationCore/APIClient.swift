@@ -85,13 +85,17 @@ public struct APIClient: Sendable {
         }
     }
 
-    public func fetchQueue(limit: Int = 30, offset: Int = 0) async throws -> QueueResponse {
+    public func fetchQueue(limit: Int = 30, offset: Int = 0, listNum: String? = nil) async throws -> QueueResponse {
+        var queryItems = [
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "offset", value: String(offset)),
+        ]
+        if let listNum, !listNum.isEmpty {
+            queryItems.append(URLQueryItem(name: "list", value: listNum))
+        }
         let req = try makeRequest(
             path: "api/queue",
-            queryItems: [
-                URLQueryItem(name: "limit", value: String(limit)),
-                URLQueryItem(name: "offset", value: String(offset)),
-            ],
+            queryItems: queryItems,
             timeout: 15
         )
         return try await perform(req, as: QueueResponse.self)
@@ -166,6 +170,18 @@ public struct APIClient: Sendable {
         }
     }
 
+    public func deleteSaved(tweetURLs: [String]) async throws {
+        struct Payload: Encodable {
+            let tweetUrls: [String]
+        }
+        let body = try encoder.encode(Payload(tweetUrls: tweetURLs))
+        let req = try makeRequest(path: "api/saved", method: "DELETE", body: body, timeout: 30)
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw APIError.httpError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0, message: "Failed to remove saved items.")
+        }
+    }
+
     public func fetchCollections() async throws -> [MediaCollection] {
         let req = try makeRequest(path: "api/collections", timeout: 15)
         return try await perform(req, as: CollectionsResponse.self).collections
@@ -181,15 +197,19 @@ public struct APIClient: Sendable {
         id: String,
         name: String? = nil,
         tweetURL: String? = nil,
+        tweetURLs: [String]? = nil,
         included: Bool? = nil
     ) async throws -> [MediaCollection] {
         struct Payload: Encodable {
             let id: String
             let name: String?
             let tweetUrl: String?
+            let tweetUrls: [String]?
             let included: Bool?
         }
-        let body = try encoder.encode(Payload(id: id, name: name, tweetUrl: tweetURL, included: included))
+        let body = try encoder.encode(
+            Payload(id: id, name: name, tweetUrl: tweetURL, tweetUrls: tweetURLs, included: included)
+        )
         let req = try makeRequest(path: "api/collections", method: "PATCH", body: body, timeout: 15)
         return try await perform(req, as: CollectionsResponse.self).collections
     }

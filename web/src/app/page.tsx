@@ -10,6 +10,8 @@ interface UndoState {
   action: 'like' | 'skip';
 }
 
+const TOKEN_STORAGE_KEY = 'curation_api_token';
+
 function SkeletonLoader() {
   return (
     <div className="w-full h-[100dvh] bg-black text-white relative overflow-hidden flex flex-col justify-between p-4 md:p-6 select-none">
@@ -58,9 +60,30 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeList, setActiveList] = useState<string>('1');
+  const [apiToken, setApiToken] = useState<string>('');
+  const [tokenDraft, setTokenDraft] = useState<string>('');
+  const [tokenReady, setTokenReady] = useState(false);
+  const [needsToken, setNeedsToken] = useState(false);
 
   // In-flight guard to prevent duplicate API calls (03 / 31)
   const isFetchingRef = useRef(false);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+      setApiToken(saved);
+      setTokenDraft(saved);
+    } catch {
+      // localStorage can be blocked (private mode); fall back to token prompt.
+    }
+    setTokenReady(true);
+  }, []);
+
+  const authHeaders = useCallback(
+    (extra: Record<string, string> = {}): Record<string, string> =>
+      apiToken ? { ...extra, Authorization: `Bearer ${apiToken}` } : extra,
+    [apiToken]
+  );
 
   // Undo Toast state
   const [undoState, setUndoState] = useState<UndoState | null>(null);
@@ -73,8 +96,13 @@ export default function HomePage() {
     setError(null);
     try {
       const res = await fetch('/api/queue?limit=50', {
+        headers: authHeaders(),
         signal: AbortSignal.timeout(10000), // 12 / 31: Timeout for external calls
       });
+      if (res.status === 401) {
+        setNeedsToken(true);
+        return;
+      }
       if (!res.ok) {
         throw new Error(`Failed to load queue (${res.status})`);
       }
@@ -91,11 +119,27 @@ export default function HomePage() {
       setLoading(false);
       isFetchingRef.current = false;
     }
-  }, []);
+  }, [authHeaders]);
 
   useEffect(() => {
-    fetchQueue();
-  }, [fetchQueue]);
+    if (tokenReady) fetchQueue();
+  }, [tokenReady, fetchQueue]);
+
+  const handleSaveToken = useCallback(() => {
+    const trimmed = tokenDraft.trim();
+    try {
+      if (trimmed) {
+        window.localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
+      } else {
+        window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage failures; the token still works for this session.
+    }
+    setApiToken(trimmed);
+    setNeedsToken(false);
+    if (trimmed === apiToken) fetchQueue();
+  }, [tokenDraft, apiToken, fetchQueue]);
 
   const handleAction = useCallback(async (action: 'like' | 'skip', item: MediaItem) => {
     // 14 / 31: Optimistic removal from UI before server responds
@@ -111,16 +155,17 @@ export default function HomePage() {
     }, 4500);
 
     try {
-      await fetch('/api/action', {
+      const res = await fetch('/api/action', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ action, tweetUrl: item.tweet_url }),
         signal: AbortSignal.timeout(25000),
       });
+      if (res.status === 401) setNeedsToken(true);
     } catch (e) {
       console.error(`Failed to execute ${action}:`, e);
     }
-  }, []);
+  }, [authHeaders]);
 
   const handleUndo = useCallback(async () => {
     if (!undoState) return;
@@ -137,9 +182,9 @@ export default function HomePage() {
     setItems(prev => [item, ...prev]);
 
     try {
-      await fetch('/api/action', {
+      const res = await fetch('/api/action', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action: 'undo',
           item,
@@ -147,28 +192,60 @@ export default function HomePage() {
         }),
         signal: AbortSignal.timeout(8000),
       });
+      if (res.status === 401) setNeedsToken(true);
     } catch (e) {
       console.error('Failed to undo action:', e);
     }
-  }, [undoState]);
+  }, [undoState, authHeaders]);
 
   const handleSwitchList = useCallback(async (targetList: '1' | '2') => {
     setActiveList(targetList);
     try {
-      await fetch('/api/list', {
+      const res = await fetch('/api/list', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ active_list: targetList }),
         signal: AbortSignal.timeout(8000),
       });
+      if (res.status === 401) {
+        setNeedsToken(true);
+        return;
+      }
       // Refresh queue for switched list
       await fetchQueue();
     } catch (e) {
       console.error('Failed to switch active list:', e);
     }
-  }, [fetchQueue]);
+  }, [fetchQueue, authHeaders]);
 
-  if (loading) {
+  if (needsToken) {
+    return (
+      <div className="w-full h-[100dvh] flex flex-col items-center justify-center bg-black text-white p-6 text-center">
+        <div className="bg-neutral-900/80 border border-white/10 rounded-2xl p-6 max-w-sm w-full flex flex-col gap-4">
+          <p className="text-white font-semibold">API secret required</p>
+          <p className="text-white/60 text-sm">
+            Enter the API_SECRET value set in your Vercel project. It is saved in this browser only.
+          </p>
+          <input
+            type="password"
+            value={tokenDraft}
+            onChange={(e) => setTokenDraft(e.target.value)}
+            placeholder="API_SECRET"
+            autoComplete="off"
+            className="w-full px-4 py-2.5 bg-black/60 border border-white/15 rounded-full text-sm text-white placeholder-white/30 outline-none focus:border-white/40"
+          />
+          <button
+            onClick={handleSaveToken}
+            className="px-5 py-2.5 bg-white text-black font-semibold rounded-full hover:bg-white/90 active:scale-95 transition-all text-sm"
+          >
+            Connect
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!tokenReady || loading) {
     return <SkeletonLoader />;
   }
 

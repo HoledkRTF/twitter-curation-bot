@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CurationCore
 
 struct SavedGridView: View {
@@ -15,6 +16,10 @@ struct SavedGridView: View {
     @State private var mode: SectionMode = .likes
     @State private var selectedItem: SavedItem?
     @State private var searchTask: Task<Void, Never>?
+    @State private var isSelecting = false
+    @State private var selectedURLs: Set<String> = []
+    @State private var showBulkCollectionSheet = false
+    @State private var confirmBulkDelete = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 2),
@@ -33,6 +38,7 @@ struct SavedGridView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
                 .padding(.vertical, 8)
+                .disabled(isSelecting)
 
                 if mode == .collections && vm.activeCollectionId == nil {
                     CollectionsView(vm: vm) { col in
@@ -46,11 +52,20 @@ struct SavedGridView: View {
                 }
             }
             .background(Color.black)
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting {
+                    selectionBar
+                }
+            }
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $vm.query, prompt: "Search @author or caption")
             .toolbar {
-                if vm.activeCollectionId != nil {
+                if isSelecting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Cancel") { exitSelection() }
+                    }
+                } else if vm.activeCollectionId != nil {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Collections") {
                             vm.activeCollectionId = nil
@@ -59,9 +74,26 @@ struct SavedGridView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: openSettings) {
-                        Image(systemName: "gearshape.fill")
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if isSelecting {
+                        Button(allItemsSelected ? "Deselect All" : "Select All") {
+                            if allItemsSelected {
+                                selectedURLs.removeAll()
+                            } else {
+                                selectedURLs = Set(vm.items.map(\.tweetURL))
+                            }
+                        }
+                    } else {
+                        if mode == .likes && !vm.items.isEmpty {
+                            Button("Select") {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    isSelecting = true
+                                }
+                            }
+                        }
+                        Button(action: openSettings) {
+                            Image(systemName: "gearshape.fill")
+                        }
                     }
                 }
             }
@@ -79,19 +111,136 @@ struct SavedGridView: View {
                     if !Task.isCancelled { await vm.reload() }
                 }
             }
+            .onChange(of: mode) { _, _ in
+                if isSelecting { exitSelection() }
+            }
+            .onChange(of: vm.items) { _, newItems in
+                let valid = Set(newItems.map(\.tweetURL))
+                selectedURLs = selectedURLs.intersection(valid)
+            }
             .fullScreenCover(item: $selectedItem) { item in
                 SavedDetailViewer(item: item, vm: vm)
                     .environment(settings)
             }
+            .sheet(isPresented: $showBulkCollectionSheet) {
+                bulkCollectionPicker
+            }
+            .confirmationDialog(
+                "Remove \(selectedURLs.count) from Saved?",
+                isPresented: $confirmBulkDelete,
+                titleVisibility: .visible
+            ) {
+                Button("Remove", role: .destructive) {
+                    let targets = vm.items.filter { selectedURLs.contains($0.tweetURL) }
+                    Task {
+                        await vm.deleteSaved(targets)
+                        exitSelection()
+                    }
+                }
+            }
         }
     }
 
+    private var allItemsSelected: Bool {
+        !vm.items.isEmpty && selectedURLs.count == vm.items.count
+    }
+
     private var navigationTitle: String {
+        if isSelecting {
+            return "\(selectedURLs.count) Selected"
+        }
         if let id = vm.activeCollectionId,
            let col = vm.collections.first(where: { $0.id == id }) {
             return col.name
         }
         return "Saved (\(vm.totalCount))"
+    }
+
+    private var selectionBar: some View {
+        HStack(spacing: 10) {
+            Text("\(selectedURLs.count) selected")
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+            Spacer()
+            Button {
+                showBulkCollectionSheet = true
+            } label: {
+                Label("Add to Collection", systemImage: "folder.badge.plus")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .tint(.white)
+            .disabled(selectedURLs.isEmpty)
+
+            Button(role: .destructive) {
+                confirmBulkDelete = true
+            } label: {
+                Label("Delete", systemImage: "trash")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .disabled(selectedURLs.isEmpty)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+    }
+
+    private var bulkCollectionPicker: some View {
+        NavigationStack {
+            List {
+                if vm.collections.isEmpty {
+                    Text("No collections yet. Create one in the Collections tab.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(vm.collections) { col in
+                    Button {
+                        let urls = Array(selectedURLs)
+                        Task {
+                            await vm.addToCollection(collectionId: col.id, tweetURLs: urls)
+                            showBulkCollectionSheet = false
+                            exitSelection()
+                        }
+                    } label: {
+                        HStack {
+                            Image(systemName: "folder.fill")
+                                .foregroundStyle(.white.opacity(0.85))
+                            Text(col.name)
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Text("\(col.tweetURLs.count)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Add \(selectedURLs.count) to Collection")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showBulkCollectionSheet = false }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func exitSelection() {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            isSelecting = false
+            selectedURLs.removeAll()
+        }
+    }
+
+    private func toggleSelection(_ item: SavedItem) {
+        if selectedURLs.contains(item.tweetURL) {
+            selectedURLs.remove(item.tweetURL)
+        } else {
+            selectedURLs.insert(item.tweetURL)
+        }
     }
 
     private var filterBar: some View {
@@ -110,6 +259,7 @@ struct SavedGridView: View {
         }
         .padding(.horizontal)
         .padding(.bottom, 8)
+        .disabled(isSelecting)
     }
 
     @ViewBuilder
@@ -140,50 +290,85 @@ struct SavedGridView: View {
     }
 
     private func gridCell(_ item: SavedItem) -> some View {
-        Button {
-            selectedItem = item
-        } label: {
-            Color.neutralTile
-                .aspectRatio(3 / 4, contentMode: .fit)
-                .overlay {
-                    if item.type == .video {
-                        ZStack {
+        let isSelected = selectedURLs.contains(item.tweetURL)
+        return Color.neutralTile
+            .aspectRatio(3 / 4, contentMode: .fit)
+            .overlay {
+                if item.type == .video {
+                    ZStack {
+                        if let thumb = item.thumbnailURL, !thumb.isEmpty {
+                            CachedAsyncImage(urlString: thumb, size: "medium", contentMode: .fill)
+                            Color.black.opacity(0.15)
+                        } else {
                             Color.black
-                            Image(systemName: "play.circle.fill")
-                                .font(.title)
-                                .foregroundStyle(.white.opacity(0.85))
                         }
-                    } else {
-                        CachedAsyncImage(urlString: item.url, size: "medium", contentMode: .fill)
+                        Image(systemName: "play.circle.fill")
+                            .font(.title)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .shadow(color: .black.opacity(0.5), radius: 4, y: 1)
                     }
+                } else {
+                    CachedAsyncImage(urlString: item.url, size: "medium", contentMode: .fill)
                 }
-                .clipped()
-                .overlay(alignment: .bottomTrailing) {
-                    if item.type == .video, let dur = item.asMediaItem.durationLabel {
-                        Text(dur)
-                            .font(.caption2.bold())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 4))
-                            .padding(4)
-                    } else if item.asMediaItem.isAlbum {
-                        Image(systemName: "square.on.square.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.white)
-                            .padding(4)
-                            .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
-                            .padding(4)
-                    }
-                }
-        }
-        .contextMenu {
-            Button(role: .destructive) {
-                Task { await vm.deleteSaved(item) }
-            } label: {
-                Label("Remove from Saved", systemImage: "trash")
             }
-        }
+            .clipped()
+            .overlay(alignment: .bottomTrailing) {
+                if item.type == .video, let dur = item.asMediaItem.durationLabel {
+                    Text(dur)
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(4)
+                } else if item.asMediaItem.isAlbum {
+                    Image(systemName: "square.on.square.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .padding(4)
+                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(4)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.92))
+                        .background(
+                            Circle()
+                                .fill(isSelected ? Color.blue : Color.black.opacity(0.35))
+                                .padding(1)
+                        )
+                        .padding(6)
+                }
+            }
+            .overlay {
+                if isSelecting && isSelected {
+                    Rectangle()
+                        .stroke(Color.blue, lineWidth: 3)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if isSelecting {
+                    toggleSelection(item)
+                } else {
+                    selectedItem = item
+                }
+            }
+            .onLongPressGesture(minimumDuration: 0.35, perform: {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                if isSelecting {
+                    toggleSelection(item)
+                } else {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        isSelecting = true
+                        selectedURLs.insert(item.tweetURL)
+                    }
+                }
+            })
     }
 }
 

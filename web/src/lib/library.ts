@@ -21,6 +21,7 @@ export function addSavedItem(
     type: item.type,
     url: item.url,
     urls: item.urls,
+    thumbnail_url: item.thumbnail_url,
     width: item.width,
     height: item.height,
     duration_millis: item.duration_millis,

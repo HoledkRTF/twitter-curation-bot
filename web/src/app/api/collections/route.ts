@@ -55,7 +55,7 @@ export async function PATCH(req: NextRequest) {
   if (authError) return authError;
 
   try {
-    const { id, name, tweetUrl, included } = await req.json();
+    const { id, name, tweetUrl, tweetUrls, included } = await req.json();
     if (typeof id !== 'string' || !id) {
       return NextResponse.json({ error: 'Missing collection id' }, { status: 400 });
     }
@@ -71,7 +71,13 @@ export async function PATCH(req: NextRequest) {
     if (typeof name === 'string') {
       collections = renameCollection(collections, id, name);
     }
-    if (typeof tweetUrl === 'string' && tweetUrl && typeof included === 'boolean') {
+    if (Array.isArray(tweetUrls) && typeof included === 'boolean') {
+      for (const url of tweetUrls) {
+        if (typeof url === 'string' && url) {
+          collections = setCollectionMembership(collections, id, url, included);
+        }
+      }
+    } else if (typeof tweetUrl === 'string' && tweetUrl && typeof included === 'boolean') {
       collections = setCollectionMembership(collections, id, tweetUrl, included);
     }
 

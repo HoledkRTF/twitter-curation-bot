@@ -16,3 +16,5 @@ check_kv.py
 update_render.py
 web/.next/
 web/node_modules/
+*.ipa
+.github-ipa-temp/

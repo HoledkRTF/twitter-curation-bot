@@ -78,6 +78,7 @@ def _merge_saved_like(saved_list, item, saved_at=None):
         "width": item.get("width"),
         "height": item.get("height"),
         "duration_millis": item.get("duration_millis"),
+        "thumbnail_url": item.get("thumbnail_url"),
         "source_list": item.get("source_list"),
         "source_list_num": item.get("source_list_num"),
         "saved_at": saved_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -463,6 +464,9 @@ async def extract_media_from_twitter(list_id, target_count=None, known_urls=None
                                 
                             for m in videos:
                                 media_obj = {'tweet_url': tweet_url, 'text': tweet_text, 'screen_name': screen_name}
+                                thumb_url = m.get('media_url_https') or m.get('media_url')
+                                if thumb_url:
+                                    media_obj['thumbnail_url'] = thumb_url
                                 original_info = m.get('original_info', {})
                                 if original_info.get('width') and original_info.get('height'):
                                     media_obj['width'] = original_info['width']

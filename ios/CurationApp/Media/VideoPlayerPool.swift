@@ -5,6 +5,16 @@ import Observation
 import UIKit
 import CurationCore
 
+enum PlaybackSpeed {
+    static let supportedRates: [Double] = [0.5, 1.0, 1.5, 2.0]
+    static let holdBoostRate: Double = 2.0
+
+    static func label(_ rate: Double) -> String {
+        let text = rate == rate.rounded() ? String(format: "%.0f", rate) : String(format: "%g", rate)
+        return "\(text)×"
+    }
+}
+
 @Observable
 @MainActor
 final class VideoPlayerPool {
@@ -55,6 +65,9 @@ final class VideoPlayerPool {
     var hasFailed: Bool = false
     var isScrubbing: Bool = false
     var ambientFrame: UIImage?
+    var playbackRate: Double = 1.0
+    var isHoldingBoost: Bool = false
+    private var isPlaybackRequested = true
 
     private let maxSlots = 3
 
@@ -101,6 +114,7 @@ final class VideoPlayerPool {
         guard item.type == .video else {
             pauseAll()
             activeID = nil
+            isHoldingBoost = false
             return
         }
 
@@ -113,6 +127,7 @@ final class VideoPlayerPool {
             isScrubbing = false
             isSeekInFlight = false
             pendingSeek = nil
+            isHoldingBoost = false
             ambientTask?.cancel()
             ambientTask = nil
             ambientFrame = nil
@@ -145,18 +160,42 @@ final class VideoPlayerPool {
             refreshAmbientFrame(for: item, at: CMTime(seconds: max(0.2, currentTime), preferredTimescale: 600), force: true)
         }
 
-        if playing {
-            slot.player.play()
-        } else {
-            slot.player.pause()
-        }
+        isPlaybackRequested = playing
+        applyPlaybackRate()
     }
 
     func updatePlayback(muted: Bool, playing: Bool) {
         guard let activeID, let slot = slots[activeID] else { return }
         slot.player.isMuted = muted
-        if playing {
-            slot.player.play()
+        isPlaybackRequested = playing
+        applyPlaybackRate()
+    }
+
+    func setPlaybackRate(_ rate: Double, playing: Bool) {
+        playbackRate = rate
+        guard activeID != nil else { return }
+        isPlaybackRequested = playing
+        applyPlaybackRate()
+    }
+
+    func beginHoldBoost() {
+        guard let activeID, slots[activeID] != nil else { return }
+        isHoldingBoost = true
+        applyPlaybackRate()
+    }
+
+    func endHoldBoost(playing: Bool) {
+        guard isHoldingBoost else { return }
+        isHoldingBoost = false
+        isPlaybackRequested = playing
+        applyPlaybackRate()
+    }
+
+    private func applyPlaybackRate() {
+        guard let activeID, let slot = slots[activeID] else { return }
+        if isPlaybackRequested || isHoldingBoost {
+            let rate = isHoldingBoost ? PlaybackSpeed.holdBoostRate : playbackRate
+            slot.player.rate = Float(rate)
         } else {
             slot.player.pause()
         }
@@ -243,6 +282,8 @@ final class VideoPlayerPool {
         isScrubbing = false
         isSeekInFlight = false
         pendingSeek = nil
+        isHoldingBoost = false
+        isPlaybackRequested = true
         ambientTask?.cancel()
         ambientTask = nil
         ambientFrame = nil
@@ -322,6 +363,7 @@ final class VideoPlayerPool {
                         let sec = observed.duration.seconds
                         if sec.isFinite && sec > 0 { self.duration = sec }
                         self.refreshAmbientFrame(for: item, at: observed.currentTime(), force: self.ambientFrame == nil)
+                        self.applyPlaybackRate()
                     }
                 case .failed:
                     self.handleFailure(item: item, slot: slot, baseURL: baseURL, apiToken: apiToken)
@@ -335,9 +377,13 @@ final class VideoPlayerPool {
             forName: .AVPlayerItemDidPlayToEndTime,
             object: playerItem,
             queue: .main
-        ) { [weak slot] _ in
-            slot?.player.seek(to: .zero)
-            slot?.player.play()
+        ) { [weak self, weak slot] _ in
+            Task { @MainActor in
+                guard let slot else { return }
+                slot.player.seek(to: .zero)
+                guard let self else { return }
+                self.applyPlaybackRate()
+            }
         }
 
         trimSlots(keepID: activeID)
@@ -353,14 +399,14 @@ final class VideoPlayerPool {
             next.player.isMuted = wasMuted
             if isActive {
                 attachTimeObserver(to: next.player)
-                next.player.play()
+                applyPlaybackRate()
             }
         } else if slot.urlIndex + 1 < item.videoURLs.count {
             let next = makeSlot(for: item, urlIndex: slot.urlIndex + 1, usingProxy: false, baseURL: baseURL, apiToken: apiToken)
             next.player.isMuted = wasMuted
             if isActive {
                 attachTimeObserver(to: next.player)
-                next.player.play()
+                applyPlaybackRate()
             }
         } else if isActive {
             hasFailed = true
